@@ -50,7 +50,7 @@ DENY = "#E11D48"
 ALLOW = "#15803D"
 
 # Logical (1x) canvas. PNG is rendered at SCALE.
-W, H = 1120, 984
+W, H = 1120, 988
 SCALE = 2
 PAD = 24  # minimum card / panel content padding
 PILL_H = 24
@@ -63,27 +63,22 @@ NAME_SIZE = 14
 GROUP_SIZE = 12
 PAGE_TITLE = 28
 CHIP_SIZE = 10
-CHIP_H = 22
+CHIP_H = PILL_H  # same capsule height as ALLOWED/DENIED pills
 CHIP_PAD_X = 10
 CHIP_BG = "#EEF0F3"
 CHIP_EDGE = "#E4E6EA"
 
-# Exact commands from botjail.py, shortened with … only where the argv is long.
-# useradd + chmod 700: cmd_setup. bwrap: cmd_run. secret get + socket: secret_get_client
-# and cmd_run --bind/--setenv BOTJAIL_BROKER. nft -f + meta skuid rules: nft_apply
-# (the process runs nft -f, not nft add rule). inotify_add_watch: Inotify.add; log path
-# is AUDIT_LOG (var/logs/audit.log). The monitor does not exec inotifywait.
-CHIP_USER = (
-    "/usr/sbin/useradd -u 9181 -g botjail -d /home/botjail-a -m "
-    "-s /usr/sbin/nologin -c '…' botjail-a && chmod 700 /home/botjail-a"
-)
-CHIP_BWRAP = (
-    "sudo -n -u botjail-a -H -- bwrap --unshare-pid … "
-    "--ro-bind /usr /usr --ro-bind /etc /etc --bind /home/botjail-a /home/botjail-a …"
-)
-CHIP_SECRET = "/run/botjail/broker.sock  botjail secret get bot-a/db-password"
-CHIP_NFT = "nft -f var/run/botjail.nft  # meta skuid 9181 … reject"
-CHIP_AUDIT = "inotify_add_watch /home/botjail-a /home/botjail-b  # var/logs/audit.log"
+# Short core forms of the commands in botjail.py. Full argv stays in the README.
+# useradd / chmod 700: cmd_setup. bwrap --bind $HOME $HOME: cmd_run.
+# botjail secret get: secret_get_client. nft -f …/botjail.nft: nft_apply.
+# tail audit.log: the log the inotify monitor writes (var/logs/audit.log).
+CHIP_USER_A = "useradd botjail-a"
+CHIP_USER_B = "useradd botjail-b"
+CHIP_CHMOD = "chmod 700 ~"
+CHIP_BWRAP = "bwrap --bind ~ ~"
+CHIP_SECRET = "botjail secret get"
+CHIP_NFT = "nft -f botjail.nft"
+CHIP_AUDIT = "tail audit.log"
 
 
 def font(size: float, weight: int = 400) -> ImageFont.FreeTypeFont:
@@ -359,15 +354,20 @@ def build() -> tuple[str, Layout]:
         L.text(cap, text_x, cap_cy + CAP_SIZE * 0.35, size=CAP_SIZE, weight=400, fill=MUTED, container=card)
         return y + row_h
 
-    def pills(card: Box, items: list[tuple[str, str]], top: float) -> None:
-        labels = [lab for lab, _kind in items]
+    def pill_width(card: Box, labels: list[str], *mono_labels: str) -> float:
         inner = card.w - 2 * PAD
-        needed = max(text_w(lab, PILL_SIZE, 700) + 20 for lab in labels)
+        needed = max(text_w(lab, PILL_SIZE, 700) + 20 for lab in labels) if labels else 0.0
+        for s in mono_labels:
+            needed = max(needed, mono_w(s) + 2 * CHIP_PAD_X)
         if needed > inner + 0.01:
             L.errors.append(
-                f"{card.name}: pills need {needed:.1f}px, inner width is {inner:.1f}px"
+                f"{card.name}: pills/chips need {needed:.1f}px, inner width is {inner:.1f}px"
             )
-        pw = min(inner, max(needed, 160))
+        return min(inner, max(needed, 160))
+
+    def pills(card: Box, items: list[tuple[str, str]], top: float, width: float | None = None) -> None:
+        labels = [lab for lab, _kind in items]
+        pw = pill_width(card, labels) if width is None else width
         cx = card.cx
         for i, (lab, kind) in enumerate(items):
             cy = top + PILL_H / 2 + i * (PILL_H + PILL_GAP)
@@ -444,10 +444,22 @@ def build() -> tuple[str, Layout]:
             pad=0,
         )
 
-    def code_chip(name: str, text: str, cx: float, top: float, container: Box, pad: float = PAD) -> float:
-        """One-line grey monospace chip, centered at cx, top at `top`. Must stay inside container."""
+    def code_chip(
+        name: str,
+        text: str,
+        cx: float,
+        top: float,
+        container: Box,
+        pad: float = PAD,
+        width: float | None = None,
+    ) -> float:
+        """Short grey monospace capsule, same height/shape language as ALLOWED/DENIED pills."""
+        if len(text) > 25:
+            L.errors.append(f"{name}: chip text is {len(text)} chars (max 25): {text!r}")
         tw = mono_w(text)
-        w = tw + 2 * CHIP_PAD_X
+        w = tw + 2 * CHIP_PAD_X if width is None else width
+        if tw + 2 * CHIP_PAD_X > w + 0.01:
+            L.errors.append(f"{name}: chip text {tw:.1f}px does not fit width {w:.1f}px")
         h = CHIP_H
         left = cx - w / 2
         right = left + w
@@ -460,7 +472,7 @@ def build() -> tuple[str, Layout]:
         L.add_box(name, left, top, w, h)
         L.svg.append(
             f'<rect x="{left:.1f}" y="{top:.1f}" width="{w:.1f}" height="{h}" '
-            f'rx="6" fill="{CHIP_BG}" stroke="{CHIP_EDGE}"/>'
+            f'rx="{h / 2}" fill="{CHIP_BG}" stroke="{CHIP_EDGE}"/>'
         )
         baseline = top + h / 2 + CHIP_SIZE * 0.35
         L.svg.append(
@@ -473,9 +485,9 @@ def build() -> tuple[str, Layout]:
         # Top-right corner, clear of the left-aligned icon + title.
         number_badge(n, card.r - 18, card.t + 18, card)
 
-    # ----- Panel 1: shared computer (tight, captions stay inside) -----
-    # Header + avatars + one command chip under the captions.
-    p1_h = 190
+    # ----- Panel 1: shared computer -----
+    # Short capsule chips sit under each figure, not as a full-width bar.
+    p1_h = 186
     p1 = panel(
         "shared-computer", px, 64, panel_w, p1_h,
         "Each bot gets its own Linux user",
@@ -489,55 +501,58 @@ def build() -> tuple[str, Layout]:
     linux_cx = p1.cx
     right_cx = p1.cx + cluster / 2 - 75
 
-    def avatar(cx: float, cy: float, color: str, tilt: float, name: str, cap: str, box_name: str) -> None:
-        b = L.add_box(box_name, cx - 70, cy - 44, 140, 128)
+    def avatar(cx: float, cy: float, color: str, tilt: float, name: str, cap: str, box_name: str) -> Box:
+        b = L.add_box(box_name, cx - 80, cy - 44, 160, 160)
         L.svg.append(f'<g transform="translate({cx:.1f},{cy:.1f})">')
         L.svg.append(f'<g transform="rotate({tilt})"><path d="{rounded_hex_path()}" fill="{color}"/></g>')
         L.svg.append(eyes())
         L.svg.append("</g>")
         L.text(name, cx, cy + 50, size=NAME_SIZE, weight=700, anchor="middle", container=b, pad=4)
         L.text(cap, cx, cy + 68, size=CAP_SIZE, weight=400, fill=MUTED, anchor="middle", container=b, pad=4)
+        return b
 
-    avatar_cy = p1.y + 66
-    avatar(left_cx, avatar_cy, YELLOW, 18, "bot-a", "Grok Bot agent", "avatar-a")
-    avatar(right_cx, avatar_cy, VIOLET, -10, "bot-b", "Grok Bot agent", "avatar-b")
+    avatar_cy = p1.y + 62
+    box_a = avatar(left_cx, avatar_cy, YELLOW, 18, "bot-a", "Grok Bot agent", "avatar-a")
+    box_b = avatar(right_cx, avatar_cy, VIOLET, -10, "bot-b", "Grok Bot agent", "avatar-b")
 
-    linux_box = L.add_box("linux-host", linux_cx - 50, avatar_cy - 40, 100, 96)
+    linux_box = L.add_box("linux-host", linux_cx - 80, avatar_cy - 40, 160, 156)
     L.svg.append(icon_at("linux", linux_cx, avatar_cy - 8, 36))
     L.text("Linux host", linux_cx, avatar_cy + 28, size=CAP_SIZE, weight=600, fill=MUTED, anchor="middle", container=linux_box, pad=0)
 
-    # Command chip sits below the "Grok Bot agent" captions, inside the panel.
-    code_chip("chip-user", CHIP_USER, p1.cx, avatar_cy + 68 + 14, p1, pad=16)
+    chip_y = avatar_cy + 68 + 10
+    code_chip("chip-user-a", CHIP_USER_A, left_cx, chip_y, box_a, pad=4)
+    code_chip("chip-chmod", CHIP_CHMOD, linux_cx, chip_y, linux_box, pad=4)
+    code_chip("chip-user-b", CHIP_USER_B, right_cx, chip_y, box_b, pad=4)
 
     a1_y1, a1_y2 = p1.b + 6, p1.b + 34
     arrow(p1.cx, a1_y1, p1.cx, a1_y2)
     L.text("botjail run", p1.cx + 52, (a1_y1 + a1_y2) / 2 + 4, size=11, weight=500, fill=MUTED, anchor="middle", container=page, pad=20)
 
     # ----- Panel 2: sandboxes -----
+    title_row_h = max(ICON, TITLE_SIZE + CAP_SIZE + 4)
+    sb_chip_w = mono_w(CHIP_BWRAP) + 2 * CHIP_PAD_X
     sb_text = max(text_w("botjail-a", TITLE_SIZE, 700), text_w("Only this home", CAP_SIZE, 400))
-    sb_w = PAD + ICON + 12 + sb_text + PAD
-    sb_h = PAD + max(ICON, TITLE_SIZE + CAP_SIZE + 4) + PAD
+    sb_w = max(PAD + ICON + 12 + sb_text + PAD, sb_chip_w + 2 * PAD)
+    sb_h = PAD + title_row_h + 12 + CHIP_H + PAD
     pair_gap = 140
-    p2_h = 40 + sb_h + 12 + CHIP_H + 20
+    p2_h = 40 + sb_h + 24
     p2 = panel("sandboxes", px, a1_y2 + 8, panel_w, p2_h, "The sandbox hides every other home")
     pair_w = sb_w * 2 + pair_gap
     cax = p2.cx - pair_w / 2
     cay = p2.y + 40
     ca = card_rect("sandbox-a", cax, cay, sb_w, sb_h)
     cb = card_rect("sandbox-b", cax + sb_w + pair_gap, cay, sb_w, sb_h)
-    icon_title_row(ca, lambda x, y: icon_at("linux", x, y, ICON), "botjail-a", "Only this home", ca.y + PAD)
-    icon_title_row(cb, lambda x, y: icon_at("linux", x, y, ICON), "botjail-b", "Only this home", cb.y + PAD)
+    row_sa = icon_title_row(ca, lambda x, y: icon_at("linux", x, y, ICON), "botjail-a", "Only this home", ca.y + PAD)
+    row_sb = icon_title_row(cb, lambda x, y: icon_at("linux", x, y, ICON), "botjail-b", "Only this home", cb.y + PAD)
+    code_chip("chip-bwrap-a", CHIP_BWRAP, ca.cx, row_sa + 12, ca)
+    code_chip("chip-bwrap-b", CHIP_BWRAP, cb.cx, row_sb + 12, cb)
 
     gap_cx = ca.r + pair_gap / 2
-    gap_cy = ca.cy
+    # Align the DENIED arrow with the icon/title row, not the chip below it.
+    gap_cy = cay + PAD + title_row_h / 2
     arrow(cb.x - 8, gap_cy, ca.r + 8, gap_cy, deny=True)
     pill_on_arrow(gap_cx, gap_cy, "DENIED", "deny", p2)
-    # Badge 2 sits just above the DENIED pill, still inside the panel and
-    # clear of the cards and the dashed arrow.
     number_badge(2, gap_cx, cay - 2, p2)
-    # The bwrap argv does not fit inside the compact sandbox cards; the
-    # chip sits in the panel under the pair, still in this element.
-    code_chip("chip-bwrap", CHIP_BWRAP, p2.cx, ca.b + 12, p2, pad=16)
 
     a2_y1, a2_y2 = p2.b + 6, p2.b + 34
     arrow(p2.cx, a2_y1, p2.cx, a2_y2)
@@ -545,16 +560,11 @@ def build() -> tuple[str, Layout]:
     # ----- Panel 3: broker + egress -----
     title_row_h = max(ICON, TITLE_SIZE + CAP_SIZE + 4)
     def card_h(n_pills: int) -> float:
-        return PAD + title_row_h + 12 + n_pills * PILL_H + max(0, n_pills - 1) * PILL_GAP + 12 + CHIP_H + PAD
+        return PAD + title_row_h + 12 + CHIP_H + 12 + n_pills * PILL_H + max(0, n_pills - 1) * PILL_GAP + PAD
     broker_h = card_h(2)
     egress_h = card_h(3)
-    chip_need = max(mono_w(CHIP_SECRET), mono_w(CHIP_NFT)) + 2 * CHIP_PAD_X
-    ctrl_w = max(300.0, chip_need + 2 * PAD)
-    inset = 24
-    avail = panel_w - 2 * inset
-    ctrl_gap = max(56.0, avail - 2 * ctrl_w)
-    if 2 * ctrl_w + 56 > avail + 0.01:
-        L.errors.append(f"control cards too wide: 2*{ctrl_w:.1f}+56 > {avail:.1f}")
+    ctrl_w = 300
+    ctrl_gap = 140
     p3_h = 40 + max(broker_h, egress_h) + 24
     p3 = panel("control", px, a2_y2 + 8, panel_w, p3_h, "Secrets and egress")
     pair3_w = ctrl_w * 2 + ctrl_gap
@@ -564,33 +574,34 @@ def build() -> tuple[str, Layout]:
     egress = card_rect("egress", c3x + ctrl_w + ctrl_gap, c3y, ctrl_w, egress_h)
     row_b = icon_title_row(broker, lambda x, y: lock_icon(x, y, VIOLET), "Secret broker", "Own secrets only", broker.y + PAD)
     row_e = icon_title_row(egress, lambda x, y: globe_icon(x, y, 14, BLUE), "Egress", "Listed hosts only", egress.y + PAD)
-    pills(broker, [("own secret  ALLOWED", "allow"), ("cross-bot  DENIED", "deny")], row_b + 12)
-    pills(egress, [
+    broker_items = [("own secret  ALLOWED", "allow"), ("cross-bot  DENIED", "deny")]
+    egress_items = [
         ("example.com  ALLOWED", "allow"),
         ("example.org  DENIED", "deny"),
         ("direct  DENIED", "deny"),
-    ], row_e + 12)
-    def pills_bottom(row: float, n: int) -> float:
-        return row + 12 + n * PILL_H + max(0, n - 1) * PILL_GAP
-    code_chip("chip-secret", CHIP_SECRET, broker.cx, pills_bottom(row_b, 2) + 12, broker)
-    code_chip("chip-nft", CHIP_NFT, egress.cx, pills_bottom(row_e, 3) + 12, egress)
+    ]
+    bw = pill_width(broker, [lab for lab, _ in broker_items], CHIP_SECRET)
+    ew = pill_width(egress, [lab for lab, _ in egress_items], CHIP_NFT)
+    chip_b = code_chip("chip-secret", CHIP_SECRET, broker.cx, row_b + 12, broker, width=bw)
+    chip_e = code_chip("chip-nft", CHIP_NFT, egress.cx, row_e + 12, egress, width=ew)
+    pills(broker, broker_items, chip_b + 12, width=bw)
+    pills(egress, egress_items, chip_e + 12, width=ew)
     badge_on_card(3, broker)
     badge_on_card(4, egress)
 
     a3_y1, a3_y2 = p3.b + 6, p3.b + 34
     arrow(p3.cx, a3_y1, p3.cx, a3_y2)
 
-    # ----- Compact audit card (no full-width empty bar) -----
+    # ----- Compact audit card -----
     audit_cap = "Runs, denials, and file events"
     audit_text = max(text_w("Audit log", TITLE_SIZE, 700), text_w(audit_cap, CAP_SIZE, 400))
     audit_chip_w = mono_w(CHIP_AUDIT) + 2 * CHIP_PAD_X
     audit_w = max(PAD + ICON + 12 + audit_text + 36 + PAD, audit_chip_w + 2 * PAD)
     audit_h = PAD + max(ICON, TITLE_SIZE + CAP_SIZE + 4) + 12 + CHIP_H + PAD
     audit = card_rect("audit-card", px + (panel_w - audit_w) / 2, a3_y2 + 8, audit_w, audit_h)
-    # Keep a named box so section crops still work.
     L.add_box("audit", audit.x - 8, audit.y - 8, audit.w + 16, audit.h + 16)
-    icon_title_row(audit, list_icon, "Audit log", audit_cap, audit.y + PAD)
-    code_chip("chip-audit", CHIP_AUDIT, audit.cx, audit.b - PAD - CHIP_H, audit)
+    row_a = icon_title_row(audit, list_icon, "Audit log", audit_cap, audit.y + PAD)
+    code_chip("chip-audit", CHIP_AUDIT, audit.cx, row_a + 12, audit)
     badge_on_card(5, audit)
 
     content_end = audit.b + 32
