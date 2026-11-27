@@ -1,0 +1,15 @@
+# Runtime state and local secrets (setup writes these)
+var/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+.env
+.DS_Store
+demo-output.txt
+
+# Local recordings (committed GIF/MP4/PNG live in media/)
+*.cast
+media/demo.cast

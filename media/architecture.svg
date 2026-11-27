@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 860" width="1400" height="860" role="img" aria-label="BotJail architecture">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#94a3b8"/>
+    </marker>
+    <marker id="arrow-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#38bdf8"/>
+    </marker>
+    <marker id="arrow-dash" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/>
+    </marker>
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="120%">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+
+  <rect width="1400" height="860" fill="#0b1220"/>
+  <text x="700" y="42" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="26" font-weight="700" fill="#f1f5f9">BotJail</text>
+  <text x="700" y="70" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" fill="#94a3b8">Per-bot isolation on a shared Linux host</text>
+
+  <!-- column labels -->
+  <text x="150" y="108" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#64748b" letter-spacing="1.4">DEMO BOTS</text>
+  <text x="415" y="108" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#64748b" letter-spacing="1.4">BWRAP SANDBOX</text>
+  <text x="800" y="108" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#64748b" letter-spacing="1.4">CONTROL PLANE</text>
+  <text x="1200" y="108" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#64748b" letter-spacing="1.4">EGRESS</text>
+
+  <!-- bots -->
+  <g filter="url(#shadow)">
+    <rect x="50" y="160" width="200" height="120" rx="14" fill="#151b2b" stroke="#3b82f6" stroke-width="1.6"/>
+  </g>
+  <text x="150" y="198" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#93c5fd">bot-a</text>
+  <text x="150" y="224" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" fill="#94a3b8">botjail run bot-a -- cmd</text>
+  <text x="150" y="246" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" fill="#64748b">demo agent</text>
+
+  <g filter="url(#shadow)">
+    <rect x="50" y="400" width="200" height="120" rx="14" fill="#151b2b" stroke="#6366f1" stroke-width="1.6"/>
+  </g>
+  <text x="150" y="438" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#a5b4fc">bot-b</text>
+  <text x="150" y="464" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" fill="#94a3b8">botjail run bot-b -- cmd</text>
+  <text x="150" y="486" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" fill="#64748b">demo agent</text>
+
+  <!-- sandboxes -->
+  <g filter="url(#shadow)">
+    <rect x="300" y="140" width="230" height="200" rx="14" fill="#10231c" stroke="#10b981" stroke-width="1.6"/>
+  </g>
+  <text x="415" y="172" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="16" font-weight="700" fill="#6ee7b7">bwrap sandbox</text>
+  <text x="415" y="200" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="13" fill="#e2e8f0">Linux user botjail-a</text>
+  <text x="415" y="222" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" fill="#94a3b8">uid 9181  ·  home 700</text>
+  <text x="415" y="252" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" fill="#cbd5e1">own home mounted</text>
+  <text x="415" y="274" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" fill="#94a3b8">/usr, /etc read-only</text>
+  <text x="415" y="304" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" fill="#34d399">other homes not visible</text>
+
+  <g filter="url(#shadow)">
+    <rect x="300" y="380" width="230" height="200" rx="14" fill="#10231c" stroke="#10b981" stroke-width="1.6"/>
+  </g>
+  <text x="415" y="412" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="16" font-weight="700" fill="#6ee7b7">bwrap sandbox</text>
+  <text x="415" y="440" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="13" fill="#e2e8f0">Linux user botjail-b</text>
+  <text x="415" y="462" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" fill="#94a3b8">uid 9182  ·  home 700</text>
+  <text x="415" y="492" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" fill="#cbd5e1">own home mounted</text>
+  <text x="415" y="514" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" fill="#94a3b8">/usr, /etc read-only</text>
+  <text x="415" y="544" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" fill="#34d399">other homes not visible</text>
+
+  <!-- control plane -->
+  <g filter="url(#shadow)">
+    <rect x="620" y="140" width="360" height="200" rx="14" fill="#1a1430" stroke="#a78bfa" stroke-width="1.6"/>
+  </g>
+  <text x="800" y="172" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="16" font-weight="700" fill="#c4b5fd">Secret broker</text>
+  <text x="800" y="200" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="13" fill="#e2e8f0">Unix socket  ·  SO_PEERCRED</text>
+  <text x="800" y="226" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" fill="#94a3b8">authorizes by calling Linux UID</text>
+  <text x="800" y="254" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="13" fill="#86efac">bot-a gets bot-a secret  ALLOW</text>
+  <text x="800" y="278" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="13" fill="#fda4af">bot-b gets bot-a secret  DENY</text>
+  <text x="800" y="310" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="11" fill="#64748b">secrets file is root:root mode 600</text>
+
+  <g filter="url(#shadow)">
+    <rect x="620" y="380" width="360" height="200" rx="14" fill="#1f1808" stroke="#f59e0b" stroke-width="1.6"/>
+  </g>
+  <text x="800" y="412" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="16" font-weight="700" fill="#fcd34d">Per-bot proxy + nftables</text>
+  <text x="800" y="440" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="13" fill="#e2e8f0">HTTP(S) CONNECT  ·  one port per bot</text>
+  <text x="800" y="466" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" fill="#94a3b8">HTTP_PROXY set inside the sandbox</text>
+  <text x="800" y="494" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" fill="#cbd5e1">nftables table botjail matches skuid</text>
+  <text x="800" y="516" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" fill="#94a3b8">only DNS + that bot's proxy port leave</text>
+  <text x="800" y="548" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" fill="#fcd34d">host allowlist in etc/policy.json</text>
+
+  <!-- internet -->
+  <g filter="url(#shadow)">
+    <rect x="1070" y="250" width="280" height="200" rx="14" fill="#0b1c2c" stroke="#38bdf8" stroke-width="1.6"/>
+  </g>
+  <text x="1210" y="292" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="16" font-weight="700" fill="#7dd3fc">Internet</text>
+  <text x="1210" y="324" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="13" fill="#94a3b8">only allowlisted hosts</text>
+  <rect x="1110" y="348" width="200" height="32" rx="8" fill="#052e16" stroke="#16a34a" stroke-width="1"/>
+  <text x="1210" y="369" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#86efac">example.com  ALLOW</text>
+  <rect x="1110" y="392" width="200" height="32" rx="8" fill="#2a0b10" stroke="#e11d48" stroke-width="1"/>
+  <text x="1210" y="413" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#fda4af">example.org  DENY</text>
+
+  <!-- solid flow arrows -->
+  <line x1="250" y1="220" x2="298" y2="220" stroke="#94a3b8" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="250" y1="460" x2="298" y2="460" stroke="#94a3b8" stroke-width="2" marker-end="url(#arrow)"/>
+  <!-- sandboxes to broker -->
+  <path d="M 530 210 C 570 210, 590 230, 618 230" fill="none" stroke="#94a3b8" stroke-width="2" marker-end="url(#arrow)"/>
+  <path d="M 530 430 C 570 430, 590 260, 618 250" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <!-- sandboxes to proxy -->
+  <path d="M 530 250 C 570 250, 590 450, 618 450" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <path d="M 530 500 C 570 500, 590 490, 618 490" fill="none" stroke="#94a3b8" stroke-width="2" marker-end="url(#arrow)"/>
+  <!-- proxy to internet -->
+  <line x1="980" y1="480" x2="1068" y2="360" stroke="#38bdf8" stroke-width="2.2" marker-end="url(#arrow-accent)"/>
+
+  <!-- small captions on first hops -->
+  <text x="274" y="208" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="9" fill="#64748b">drop uid</text>
+  <text x="1020" y="400" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="9" fill="#38bdf8">allowlist</text>
+
+  <!-- audit log -->
+  <g filter="url(#shadow)">
+    <rect x="50" y="660" width="1300" height="160" rx="14" fill="#121826" stroke="#475569" stroke-width="1.6"/>
+  </g>
+  <text x="700" y="696" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="16" font-weight="700" fill="#e2e8f0">Audit log</text>
+  <text x="700" y="724" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="13" fill="#94a3b8">var/logs/audit.log  ·  every run, broker decision, proxy allow/deny, and inotify event on a bot home</text>
+  <text x="700" y="754" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="13" fill="#86efac">broker ALLOWED bot=bot-a secret=bot-a/db-password</text>
+  <text x="700" y="776" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="13" fill="#fda4af">broker DENIED bot=bot-b secret=bot-a/db-password    ·    proxy DENIED dest=example.org:443</text>
+  <text x="700" y="798" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" fill="#64748b">Failed opens are not always visible to inotify; denials are recorded from the command and from the broker or proxy.</text>
+
+  <!-- dashed arrows into the audit log -->
+  <line x1="415" y1="580" x2="415" y2="658" stroke="#64748b" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arrow-dash)"/>
+  <line x1="800" y1="580" x2="800" y2="658" stroke="#64748b" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arrow-dash)"/>
+  <line x1="1210" y1="450" x2="1210" y2="658" stroke="#64748b" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arrow-dash)"/>
+  <text x="430" y="628" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="10" fill="#64748b">inotify</text>
+</svg>

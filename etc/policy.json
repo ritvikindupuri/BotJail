@@ -1,0 +1,23 @@
+{
+  "group": "botjail",
+  "gid": 9180,
+  "proxy_bind": "127.0.0.1",
+  "bots": {
+    "bot-a": {
+      "user": "botjail-a",
+      "uid": 9181,
+      "home": "/home/botjail-a",
+      "proxy_port": 18791,
+      "allow_hosts": ["example.com"],
+      "secrets": ["bot-a/db-password"]
+    },
+    "bot-b": {
+      "user": "botjail-b",
+      "uid": 9182,
+      "home": "/home/botjail-b",
+      "proxy_port": 18792,
+      "allow_hosts": ["example.com"],
+      "secrets": ["bot-b/api-token"]
+    }
+  }
+}
