@@ -4,7 +4,7 @@
 Visual language follows the Grok Bot team diagrams (especially
 grok-bot-aws-attack-path-team): white canvas, Inter, Grok Bot avatars,
 light gray rounded panels, short labels, ALLOWED/DENIED pills, and
-numbered peach callouts along a top-to-bottom flow.
+small numbered peach badges placed on the element each one describes.
 
 This script measures every string with Inter via PIL ImageFont.getlength
 and asserts that no text or pill extends outside its container (24px
@@ -47,7 +47,7 @@ DENY = "#E11D48"
 ALLOW = "#15803D"
 
 # Logical (1x) canvas. PNG is rendered at SCALE.
-W, H = 1120, 1050
+W, H = 1120, 852
 SCALE = 2
 PAD = 24  # minimum card / panel content padding
 PILL_H = 24
@@ -59,7 +59,6 @@ PILL_SIZE = 11
 NAME_SIZE = 14
 GROUP_SIZE = 12
 PAGE_TITLE = 28
-CALLOUT_SIZE = 13
 
 
 def font(size: float, weight: int = 400) -> ImageFont.FreeTypeFont:
@@ -291,12 +290,13 @@ def build() -> tuple[str, Layout]:
     panel_w = W - 2 * margin
     px = margin
 
-    def panel(name: str, x: float, y: float, w: float, h: float, label: str) -> Box:
+    def panel(name: str, x: float, y: float, w: float, h: float, label: str, *, label_x: float | None = None) -> Box:
         b = L.add_box(name, x, y, w, h)
         L.svg.append(
             f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="16" fill="{PANEL}" stroke="{BORDER}"/>'
         )
-        L.text(label, x + 18, y + 22, size=GROUP_SIZE, weight=600, fill=MUTED, container=b, pad=16)
+        tx = x + 18 if label_x is None else label_x
+        L.text(label, tx, y + 21, size=GROUP_SIZE, weight=600, fill=MUTED, container=b, pad=16)
         return b
 
     def card_rect(name: str, x: float, y: float, w: float, h: float) -> Box:
@@ -384,10 +384,43 @@ def build() -> tuple[str, Layout]:
         )
         L.text(label, x, y + PILL_SIZE * 0.35, size=PILL_SIZE, weight=700, anchor="middle", fill=fill, container=container, pad=12)
 
-    # ----- Panel 1: shared computer -----
-    p1 = panel("shared-computer", px, 64, panel_w, 176, "Shared bot computer")
-    # Tight trio centered in the panel, not stretched to the edges.
-    mid_y = p1.y + 28 + (p1.h - 28) / 2  # below group label
+    def number_badge(n: int, cx: float, cy: float, container: Box, r: float = 10) -> None:
+        """Small peach circle with a number, sitting on or next to an element."""
+        box = L.add_box(f"badge-{n}", cx - r, cy - r, 2 * r, 2 * r)
+        if container is not None:
+            if box.l < container.l + 6 or box.r > container.r - 6 or box.t < container.t + 6 or box.b > container.b - 6:
+                L.errors.append(
+                    f"badge-{n} at ({cx:.1f},{cy:.1f}) r={r} escapes {container.name} "
+                    f"[{container.l:.1f},{container.t:.1f},{container.r:.1f},{container.b:.1f}]"
+                )
+        L.svg.append(
+            f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r}" fill="{ACCENT_BOX}" stroke="{ACCENT_EDGE}"/>'
+        )
+        L.text(
+            str(n),
+            cx,
+            cy + 4.0,
+            size=11,
+            weight=700,
+            anchor="middle",
+            fill=ACCENT_TEXT,
+            container=box,
+            pad=0,
+        )
+
+    def badge_on_card(n: int, card: Box) -> None:
+        # Top-right corner, clear of the left-aligned icon + title.
+        number_badge(n, card.r - 18, card.t + 18, card)
+
+    # ----- Panel 1: shared computer (tight, captions stay inside) -----
+    p1_h = 154
+    p1 = panel(
+        "shared-computer", px, 64, panel_w, p1_h,
+        "Each bot gets its own Linux user",
+        label_x=px + 44,
+    )
+    number_badge(1, p1.x + 18 + 10, p1.y + 16, p1)
+
     gap = 56
     cluster = 150 + gap + 90 + gap + 150
     left_cx = p1.cx - cluster / 2 + 75
@@ -395,7 +428,6 @@ def build() -> tuple[str, Layout]:
     right_cx = p1.cx + cluster / 2 - 75
 
     def avatar(cx: float, cy: float, color: str, tilt: float, name: str, cap: str, box_name: str) -> None:
-        # Approximate tight bounding box around avatar + labels for asserts.
         b = L.add_box(box_name, cx - 70, cy - 44, 140, 128)
         L.svg.append(f'<g transform="translate({cx:.1f},{cy:.1f})">')
         L.svg.append(f'<g transform="rotate({tilt})"><path d="{rounded_hex_path()}" fill="{color}"/></g>')
@@ -404,29 +436,25 @@ def build() -> tuple[str, Layout]:
         L.text(name, cx, cy + 50, size=NAME_SIZE, weight=700, anchor="middle", container=b, pad=4)
         L.text(cap, cx, cy + 68, size=CAP_SIZE, weight=400, fill=MUTED, anchor="middle", container=b, pad=4)
 
-    avatar_cy = mid_y - 6
+    avatar_cy = p1.y + 66
     avatar(left_cx, avatar_cy, YELLOW, 18, "bot-a", "Grok Bot agent", "avatar-a")
     avatar(right_cx, avatar_cy, VIOLET, -10, "bot-b", "Grok Bot agent", "avatar-b")
 
-    # Linux mark sits tight above its label, group centered with the avatars.
-    linux_box = L.add_box("linux-host", linux_cx - 50, mid_y - 40, 100, 80)
-    L.svg.append(icon_at("linux", linux_cx, mid_y - 8, 36))
-    L.text("Linux host", linux_cx, mid_y + 28, size=CAP_SIZE, weight=600, fill=MUTED, anchor="middle", container=linux_box, pad=0)
+    linux_box = L.add_box("linux-host", linux_cx - 50, avatar_cy - 40, 100, 96)
+    L.svg.append(icon_at("linux", linux_cx, avatar_cy - 8, 36))
+    L.text("Linux host", linux_cx, avatar_cy + 28, size=CAP_SIZE, weight=600, fill=MUTED, anchor="middle", container=linux_box, pad=0)
 
-    # Arrow 1
     a1_y1, a1_y2 = p1.b + 6, p1.b + 34
     arrow(p1.cx, a1_y1, p1.cx, a1_y2)
     L.text("botjail run", p1.cx + 52, (a1_y1 + a1_y2) / 2 + 4, size=11, weight=500, fill=MUTED, anchor="middle", container=page, pad=20)
 
     # ----- Panel 2: sandboxes -----
-    # Hug the icon + two short lines, with 24px padding. Do not share the
-    # wider control-card width, which left these cards mostly blank.
     sb_text = max(text_w("botjail-a", TITLE_SIZE, 700), text_w("Only this home", CAP_SIZE, 400))
     sb_w = PAD + ICON + 12 + sb_text + PAD
     sb_h = PAD + max(ICON, TITLE_SIZE + CAP_SIZE + 4) + PAD
     pair_gap = 140
     p2_h = 40 + sb_h + 24
-    p2 = panel("sandboxes", px, a1_y2 + 8, panel_w, p2_h, "Per-bot sandbox")
+    p2 = panel("sandboxes", px, a1_y2 + 8, panel_w, p2_h, "The sandbox hides every other home")
     pair_w = sb_w * 2 + pair_gap
     cax = p2.cx - pair_w / 2
     cay = p2.y + 40
@@ -435,18 +463,18 @@ def build() -> tuple[str, Layout]:
     icon_title_row(ca, lambda x, y: icon_at("linux", x, y, ICON), "botjail-a", "Only this home", ca.y + PAD)
     icon_title_row(cb, lambda x, y: icon_at("linux", x, y, ICON), "botjail-b", "Only this home", cb.y + PAD)
 
-    # DENIED path in the gap, vertically centered with the cards — not on the cards.
     gap_cx = ca.r + pair_gap / 2
     gap_cy = ca.cy
     arrow(cb.x - 8, gap_cy, ca.r + 8, gap_cy, deny=True)
     pill_on_arrow(gap_cx, gap_cy, "DENIED", "deny", p2)
+    # Badge 2 sits just above the DENIED pill, still inside the panel and
+    # clear of the cards and the dashed arrow.
+    number_badge(2, gap_cx, cay - 2, p2)
 
     a2_y1, a2_y2 = p2.b + 6, p2.b + 34
     arrow(p2.cx, a2_y1, p2.cx, a2_y2)
 
     # ----- Panel 3: broker + egress -----
-    # Same width and top alignment; height hugs the pill count so the
-    # two-pill broker card is not mostly blank.
     title_row_h = max(ICON, TITLE_SIZE + CAP_SIZE + 4)
     def card_h(n_pills: int) -> float:
         return PAD + title_row_h + 12 + n_pills * PILL_H + max(0, n_pills - 1) * PILL_GAP + PAD
@@ -462,83 +490,33 @@ def build() -> tuple[str, Layout]:
     broker = card_rect("broker", c3x, c3y, ctrl_w, broker_h)
     egress = card_rect("egress", c3x + ctrl_w + ctrl_gap, c3y, ctrl_w, egress_h)
     row_b = icon_title_row(broker, lambda x, y: lock_icon(x, y, VIOLET), "Secret broker", "Own secrets only", broker.y + PAD)
-    row_e = icon_title_row(egress, lambda x, y: globe_icon(x, y, 14, BLUE), "Egress", "Proxy and nftables", egress.y + PAD)
+    row_e = icon_title_row(egress, lambda x, y: globe_icon(x, y, 14, BLUE), "Egress", "Listed hosts only", egress.y + PAD)
     pills(broker, [("own secret  ALLOWED", "allow"), ("cross-bot  DENIED", "deny")], row_b + 12)
     pills(egress, [
         ("example.com  ALLOWED", "allow"),
         ("example.org  DENIED", "deny"),
         ("direct  DENIED", "deny"),
     ], row_e + 12)
+    badge_on_card(3, broker)
+    badge_on_card(4, egress)
 
     a3_y1, a3_y2 = p3.b + 6, p3.b + 34
     arrow(p3.cx, a3_y1, p3.cx, a3_y2)
 
-    # ----- Panel 4: audit (full-width thin bar, icon left of title) -----
-    p4_h = 40 + 80
-    p4 = panel("audit", px, a3_y2 + 8, panel_w, p4_h, "Audit")
-    audit = card_rect("audit-card", p4.x + 20, p4.y + 36, p4.w - 40, 68)
-    icon_title_row(audit, list_icon, "Audit log", "Runs, denials, and file events", audit.y + (audit.h - 36) / 2)
+    # ----- Compact audit card (no full-width empty bar) -----
+    audit_cap = "Runs, denials, and file events"
+    audit_text = max(text_w("Audit log", TITLE_SIZE, 700), text_w(audit_cap, CAP_SIZE, 400))
+    audit_w = PAD + ICON + 12 + audit_text + 36 + PAD
+    audit_h = PAD + max(ICON, TITLE_SIZE + CAP_SIZE + 4) + PAD
+    audit = card_rect("audit-card", px + (panel_w - audit_w) / 2, a3_y2 + 8, audit_w, audit_h)
+    # Keep a named box so section crops still work.
+    L.add_box("audit", audit.x - 8, audit.y - 8, audit.w + 16, audit.h + 16)
+    icon_title_row(audit, list_icon, "Audit log", audit_cap, audit.y + (audit.h - 36) / 2)
+    badge_on_card(5, audit)
 
-    # ----- Callouts along the bottom, two rows, like the AWS team figure -----
-    notes = [
-        "Each bot gets its own Linux user and home.",
-        "The sandbox hides every other home.",
-        "A bot can only read its own secrets.",
-        "Listed hosts only. Direct traffic is dropped.",
-        "Runs and denials go to the audit log.",
-    ]
-    cy0 = p4.b + 24
-    gap_c = 14
-    # Row of 3, then a centered row of 2, all the same width.
-    cw3 = (panel_w - 2 * gap_c) / 3
-    ch = 44
-    for i, note in enumerate(notes[:3]):
-        x = px + i * (cw3 + gap_c)
-        box = L.add_box(f"callout-{i+1}", x, cy0, cw3, ch)
-        L.svg.append(
-            f'<rect x="{x}" y="{cy0}" width="{cw3}" height="{ch}" rx="10" fill="{ACCENT_BOX}" stroke="{ACCENT_EDGE}"/>'
-        )
-        label = f"{i+1}. {note}"
-        L.text(
-            label,
-            x + 16,
-            cy0 + 27,
-            size=CALLOUT_SIZE,
-            weight=400,
-            fill=INK,
-            container=box,
-            pad=16,
-        )
-        # Number in accent color is part of the same string for measurement;
-        # redraw the number in accent? Keep it simple and style via tspan but measure full string.
-        # Replace last text with tspan version — already measured as full string.
-        L.svg[-1] = (
-            f'<text x="{x + 16:.1f}" y="{cy0 + 27:.1f}" font-size="{CALLOUT_SIZE}" font-weight="400">'
-            f'<tspan fill="{ACCENT_TEXT}" font-weight="600">{i+1}. </tspan>'
-            f'<tspan fill="{INK}">{esc(note)}</tspan></text>'
-        )
-
-    cy1 = cy0 + ch + 12
-    cw2 = cw3  # same size as the row above
-    row2_w = 2 * cw2 + gap_c
-    x0 = px + (panel_w - row2_w) / 2
-    for j, note in enumerate(notes[3:]):
-        i = j + 3
-        x = x0 + j * (cw2 + gap_c)
-        box = L.add_box(f"callout-{i+1}", x, cy1, cw2, ch)
-        L.svg.append(
-            f'<rect x="{x}" y="{cy1}" width="{cw2}" height="{ch}" rx="10" fill="{ACCENT_BOX}" stroke="{ACCENT_EDGE}"/>'
-        )
-        L.text(f"{i+1}. {note}", x + 16, cy1 + 27, size=CALLOUT_SIZE, weight=400, container=box, pad=16)
-        L.svg[-1] = (
-            f'<text x="{x + 16:.1f}" y="{cy1 + 27:.1f}" font-size="{CALLOUT_SIZE}" font-weight="400">'
-            f'<tspan fill="{ACCENT_TEXT}" font-weight="600">{i+1}. </tspan>'
-            f'<tspan fill="{INK}">{esc(note)}</tspan></text>'
-        )
-
-    # Ensure callouts fit on the canvas.
-    if cy1 + ch + 24 > H:
-        L.errors.append(f"canvas too short: content ends at {cy1 + ch + 24:.0f}, H={H}")
+    content_end = audit.b + 32
+    if content_end > H:
+        L.errors.append(f"canvas too short: content ends at {content_end:.0f}, H={H}")
 
     L.svg.append("</svg>")
     return "\n".join(L.svg), L
@@ -615,7 +593,7 @@ def write_crops(layout: Layout, png_path: Path) -> None:
     crop("section-title-shared", 0, 0, W, by["shared-computer"].b + 40, pad=0)
     crop("section-sandbox", 0, by["sandboxes"].t - 40, W, by["sandboxes"].h + 50, pad=0)
     crop("section-control", 0, by["control"].t - 40, W, by["control"].h + 50, pad=0)
-    crop("section-audit-callouts", 0, by["audit"].t - 30, W, H - (by["audit"].t - 30), pad=0)
+    crop("section-audit", 0, by["audit"].t - 40, W, H - (by["audit"].t - 40), pad=0)
     print(f"wrote crops to {CROP_DIR}")
 
 

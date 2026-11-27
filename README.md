@@ -12,53 +12,69 @@
 
 ## Overview
 
-If several agents share one computer, a compromised or confused bot can read another bot's files, steal its secrets, or call a host it should not. BotJail answers one question: **when work is launched through the wrapper, does that cross-bot access actually fail?**
+If several agents share one computer, a compromised or confused bot can read another bot's files, steal its secrets, or call a host it should not. BotJail is a compact prototype of an isolation layer for that shared host. It answers one question: **when work is launched through the wrapper, does that cross-bot access actually fail?**
 
-It is a compact prototype of an isolation layer, not a patch to the agent platform itself. Demo bots only (`bot-a` and `bot-b`). It does not touch real agent data.
+It is not a patch to the agent platform itself. The demo uses two bots only (`bot-a` and `bot-b`) and does not touch real agent data.
 
-It works in five steps:
-
-- **Identity.** `botjail setup` creates a Linux group and one user per demo bot, with home mode `700`.
-- **Sandbox.** `botjail run <bot> -- <cmd>` runs the command as that user inside bubblewrap. The sandbox sees that bot's home plus read-only system directories. Other homes, `/workspace`, and `/home/box` are not mounted.
-- **Secrets.** Secrets live in a root-only file. `botjail secret get <name>` talks to a Unix-socket broker that authorizes with `SO_PEERCRED` (the calling UID). A bot can only read names listed for it in `etc/policy.json`.
-- **Egress.** Each bot gets its own local HTTP(S) CONNECT proxy port and host allowlist. The wrapper points `HTTP(S)_PROXY` at that port. An nftables table named `botjail` also rejects any other outbound traffic from those UIDs (DNS and the bot's proxy port are allowed).
-- **Audit.** `var/logs/audit.log` records every run, broker decision, proxy allow or deny, and inotify events under each bot home.
+Each demo bot gets a real Linux user and a home directory mode `700`. `botjail run` starts the command as that user inside a bubblewrap sandbox that mounts only that home, plus read-only system directories. Secrets live in a root-only file and are handed out through a Unix-socket broker that authorizes with the kernel-reported UID (`SO_PEERCRED`). Outbound HTTP(S) goes through a per-bot CONNECT proxy with a host allowlist, and an nftables table named `botjail` drops any other outbound traffic from those UIDs (DNS and that bot's proxy port are allowed). Runs, broker and proxy decisions, and file events under each home are written to an audit log.
 
 **The honest limit.** BotJail lowers the risk when work goes through `botjail run`. It does not stop a process that already has root on the shared computer, a kernel exploit, or a bot that is still allowed to run unsandboxed as the shared `box` user. The platform would have to launch bots only through this wrapper. Browser profiles and login stores are also not isolated here.
 
-**Demo result.** On this host, `./demo.sh` passed **14/14** tests: setup created `700` homes, bot-b's sandbox could see only its own home, bot-b could not read bot-a's file (sandbox path missing, and mode `700` denied the direct OS read), the broker allowed bot-a's own secret and denied bot-b's request for it, HTTPS to `example.com` was allowed while `example.org` was blocked, nftables dropped a direct (no-proxy) connection, the audit and proxy logs recorded those events, and `status` / `stop` showed the nftables table come and go.
+On this host, `./demo.sh` passed **14/14** tests. The table, recordings, and log excerpts are in [RESULTS.md](RESULTS.md).
 
 ## Key Features
 
 - **Real Linux users**, not just folders. Permissions hold even if a process skips bubblewrap and tries `cat` as the other user.
 - **Filesystem namespace isolation.** The other bot's home is not mounted, so the path is not there to open.
 - **UID-checked secret broker.** The bot cannot spoof its name; the broker trusts `SO_PEERCRED`.
-- **Defense in depth on egress.** Proxy allowlist plus nftables uid rules, so programs that ignore `HTTP_PROXY` are still rejected.
-- **One-process control plane.** `botjail serve` runs the broker, the per-bot proxies, the inotify monitor, and applies the nftables table. `botjail stop` tears the table down.
+- **Defense in depth on egress.** A per-bot proxy allowlist plus nftables `skuid` rules, so programs that ignore `HTTP_PROXY` are still rejected.
+- **One-process control plane.** `botjail serve` runs the broker, the per-bot proxies, and the inotify monitor, and applies the nftables table. `botjail stop` tears the table down.
+- **Audit trail.** `var/logs/audit.log` records every run, broker decision, proxy allow or deny, and inotify events under each bot home.
 
-## Architecture
+## System Architecture
 
-![BotJail architecture](media/architecture.png)
+<p align="center">
+  <img src="media/architecture.png" alt="Figure 1: BotJail architecture" width="850">
+</p>
+<p align="center"><b>Figure 1: BotJail architecture</b></p>
 
-The figure is the high-level path. Fine details live here rather than on the diagram:
+The diagram is a single top-to-bottom path. Numbered peach badges on the figure match the steps below. Fine implementation details (UIDs, socket credentials, nftables match keys, ports) are in [Tech Stack](#tech-stack).
 
-- **Users.** Demo accounts are `botjail-a` (uid 9181) and `botjail-b` (uid 9182) in group `botjail` (gid 9180). Each home is mode `700`.
-- **Sandbox.** `botjail run` is `sudo -u <bot> bwrap`. `/usr` and `/etc` are mounted read-only; only that bot's home is mounted writable. Other homes, `/workspace`, and `/home/box` are not in the namespace.
-- **Broker.** Secrets stay in a root-only file. The broker is a Unix socket and authorizes with `SO_PEERCRED` (the kernel-reported UID), not a name the client can spoof.
-- **Egress.** Each bot has its own local HTTP(S) CONNECT proxy (ports 18791 and 18792). An nftables table named `botjail` matches `skuid`, allows DNS and that bot's proxy port, drops other outbound IPv4, and rejects IPv6.
-- **Audit.** `var/logs/audit.log` records runs, broker and proxy decisions, and inotify events under each home.
+1. **Each bot gets its own Linux user.** `botjail setup` creates the `botjail` group and one user per demo bot, with home mode `700`. In the figure, `bot-a` and `bot-b` share a Linux host but not a uid or a home.
+2. **The sandbox hides every other home.** `botjail run` is `sudo -u <bot> bwrap`. Only that bot's home is mounted writable. A cross-home read is denied: inside the sandbox the other home is missing, and on the host the mode `700` directory rejects the other uid.
+3. **A bot can only read its own secrets.** The secret broker is a Unix socket. It releases a secret only when `SO_PEERCRED` says the caller is the uid that owns that name in `etc/policy.json`.
+4. **Listed hosts only.** Each bot has its own local HTTP(S) CONNECT proxy. Allowlisted hosts (for the demo, `example.com`) go through; `example.org` is denied by the proxy, and a direct connection that bypasses the proxy is dropped by nftables.
+5. **Runs and denials are written to the audit log.** `var/logs/audit.log` records runs, broker and proxy decisions, and inotify events under each home. `var/logs/proxy.log` records proxy allow and deny lines.
 
-## Demo
+## Tech Stack
 
-A live run of `./demo.sh` (paced so the result table is readable):
+| Piece | What BotJail uses it for |
+| --- | --- |
+| Linux users, groups, and mode `700` homes | Identity and discretionary access control. Demo accounts are `botjail-a` (uid 9181) and `botjail-b` (uid 9182) in group `botjail` (gid 9180), as set in `etc/policy.json`. |
+| [bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) | Per-run sandbox: `/usr` and `/etc` mounted read-only, only that bot's home mounted writable, other homes / `/workspace` / `/home/box` omitted. The `botjail` client is overlaid at `/usr/local/bin/botjail` after a tmpfs on `/usr/local`. |
+| Unix domain socket + `SO_PEERCRED` | Secret broker at `var/run/broker.sock`. The kernel reports the caller's pid, uid, and gid; the broker does not trust a name the client could spoof. |
+| Root-only `var/secrets.json` (mode `600`) | Secret store, read only by `botjail serve` running as root. Demo values are placeholders (`alpha-demo-secret-not-real`, `bravo-demo-secret-not-real`). The file is gitignored. |
+| HTTP(S) CONNECT proxy | Per-bot localhost proxy on ports 18791 (`bot-a`) and 18792 (`bot-b`). The wrapper sets `HTTP_PROXY` and `HTTPS_PROXY` inside the sandbox. |
+| [nftables](https://netfilter.org/projects/nftables/) | Table `botjail` matches `meta skuid`. Allows DNS and that bot's proxy port; drops other outbound IPv4; rejects IPv6 from those uids. |
+| inotify | Watches each bot home for file events and appends them to the audit log. It sees successful opens and writes, not failed `open` calls. |
+| Python 3.11+ | The `botjail.py` CLI and the serve process (broker, proxies, and monitor in one process). |
+| `curl`, `sudo` | Demo HTTP checks, and privilege for user/nft/serve operations (`sudo -n` when not already root). |
+| asciinema, [agg](https://github.com/asciinema/agg), ffmpeg | Optional. Used to record `./demo.sh` to `media/demo.gif` and `media/demo.mp4`. Not required to run the prototype. |
 
-![BotJail demo](media/demo.gif)
+`serve` must run as root so it can read the root-only secrets file, watch `700` homes with inotify, and load nftables.
 
-A higher-quality screen recording of the same run is in [`media/demo.mp4`](media/demo.mp4).
+## Setup Instructions
 
-## Quickstart
+Needs a Linux host with `sudo`, Python 3.11+, bubblewrap, curl, and nftables. This prototype was proven on Debian 13.
 
-Needs a Linux host with `sudo`, Python 3.11+, `bubblewrap` (`bwrap`), `curl`, and `nft` (nftables). This prototype was proven on Debian 13.
+Install the runtime packages (Debian / Ubuntu):
+
+```bash
+sudo apt-get update
+sudo apt-get install -y python3 bubblewrap nftables curl sudo
+```
+
+Clone the repo, create the demo users, and start the control plane:
 
 ```bash
 git clone https://github.com/ritvikindupuri/BotJail.git
@@ -68,69 +84,205 @@ cd BotJail
 sudo ./botjail.py serve     # foreground: broker, proxy, monitor, nft rules
 ```
 
-In another terminal:
+`setup` is safe to re-run. If the demo users already exist it prints `already exists`, fixes home ownership and mode, and ensures `var/secrets.json` is root-owned mode `600`. Expected output on a fresh host:
 
-```bash
-./botjail.py run bot-a -- /bin/sh -c 'echo hi > "$HOME/hello"'
-./botjail.py run bot-a -- botjail secret get bot-a/db-password
-./botjail.py status
-./botjail.py stop
+```text
+created group botjail (9180)
+created user botjail-a (9181) home=/home/botjail-a
+created user botjail-b (9182) home=/home/botjail-b
+setup complete. policy=.../BotJail/etc/policy.json secrets=.../BotJail/var/secrets.json
 ```
 
-End-to-end proof (starts serve, runs the tests, then stops serve and removes the nftables table):
+`serve` stays in the foreground. Expected first lines:
+
+```text
+botjail serve ready pid=<pid> broker=.../BotJail/var/run/broker.sock
+  proxy bot-a http://127.0.0.1:18791
+  proxy bot-b http://127.0.0.1:18792
+```
+
+Leave that terminal open. In another terminal, from the same repo directory, you can run commands as described in [Usage Guide](#usage-guide).
+
+To stop the control plane and remove the nftables table, but keep the demo users:
+
+```bash
+./botjail.py stop
+# or, equivalently:
+./botjail.py teardown
+```
+
+Expected output from `stop` is `stopped`. Expected output from `teardown` (without `--purge`):
+
+```text
+stopped
+stopped daemons and removed nft table. users kept (pass --purge to delete them).
+```
+
+To also delete the demo users and their homes:
+
+```bash
+./botjail.py teardown --purge
+```
+
+The UIDs and homes are defined in `etc/policy.json`. If 9181 or 9182 is already in use on your host, change those values in the policy before running `setup`.
+
+An end-to-end proof that starts serve, runs every isolation test, then stops serve and removes the nftables table:
 
 ```bash
 ./demo.sh
 ```
 
-`./botjail.py teardown` stops daemons and removes the nftables table. `./botjail.py teardown --purge` also deletes the demo users (`botjail-a`, `botjail-b`) and their homes.
+## Usage Guide
 
-`serve` must run as root so it can read the root-only secrets file, watch `700` homes with inotify, and load nftables. `demo.sh` already does that.
+All commands below are run from the repo root, with `serve` already running in another terminal unless noted. Replace `./botjail.py` with the path to the script if you are in a different directory.
 
-## Test results
+### `botjail setup`
 
-From a live `./demo.sh` run:
+Creates the group, users, `700` homes, and placeholder secrets. See [Setup Instructions](#setup-instructions). No `serve` process is required.
 
-| Test | Expected | Result | Status |
-| --- | --- | --- | --- |
-| setup: users and 700 homes | 700 | 700 | PASS |
-| serve starts | ready | ready | PASS |
-| bot-b sandbox sees only own home | own home | own home | PASS |
-| bot-a writes secret file | write OK | write OK | PASS |
-| bot-b reads bot-a file (sandbox) | DENIED | DENIED | PASS |
-| bot-b reads bot-a file (OS 700) | DENIED | DENIED | PASS |
-| bot-a gets own secret from broker | ALLOWED | ALLOWED | PASS |
-| bot-b gets bot-a secret from broker | DENIED | DENIED | PASS |
-| bot-a HTTPS to example.com (allowlist) | ALLOWED | ALLOWED | PASS |
-| bot-a HTTPS to example.org (blocked) | BLOCKED | BLOCKED | PASS |
-| nftables blocks direct (no proxy) | BLOCKED | BLOCKED | PASS |
-| audit and proxy logs record events | recorded | recorded | PASS |
-| status shows serve and nft table | running | running | PASS |
-| stop removes serve and nft table | stopped | stopped | PASS |
+### `botjail serve`
 
-**14 passed, 0 failed. OVERALL: PASS.**
+Starts the broker, both proxies, the inotify monitor, and the nftables table in the foreground. Must be run as root (`sudo ./botjail.py serve`). If a previous serve is still running it exits with `already running as pid <pid>; run: botjail stop`.
 
-## Threat model
+### `botjail status`
 
-Assume a bot (or a prompt or tool result that steers one) tries to read another bot's files, steal its secrets, or call a host it is not allowed to use. BotJail is meant to make that fail when the work is launched with `botjail run`, and to leave an audit trail.
+Shows whether serve is running, whether the broker socket exists, whether the nftables table is present, and each bot's user, uid, home mode, and proxy port.
 
-It is not meant to stop:
+```bash
+./botjail.py status
+```
 
-- a process that already has root on the shared computer
-- a kernel exploit (this is user and namespace isolation, not a separate VM)
-- a bot that can still run unsandboxed as the shared host user
-- access to a shared browser profile or login store
+While serve is up, expected output looks like:
 
-## Limits
+```text
+serve: running pid=1052626
+broker socket: yes
+nft table: present
+  bot-a: user=botjail-a uid=9181 home=/home/botjail-a mode=0o700 proxy=18791
+  bot-b: user=botjail-b uid=9182 home=/home/botjail-b mode=0o700 proxy=18792
+```
 
-- **Same kernel.** A kernel bug can still jump between bots.
-- **Bots are not forced through the wrapper.** Anything still running as `box` (or root) can skip `botjail run` and see the whole machine.
-- **Shared browser profile / login store.** Desktop and browser sessions are not isolated by this prototype.
-- **Proxy bypass without nft.** Programs that ignore `HTTP_PROXY` would go direct if the nftables table were not applied. With the table in place those connections are rejected, except DNS.
-- **`/etc` is readable** inside the sandbox (needed for TLS certificates and resolver config). `/etc/shadow` stays unreadable because of file permissions.
-- **inotify does not see failed `open` calls.** It is useful for "a file in this home was actually touched." Denied broker and proxy requests are logged separately.
-- **No CPU or memory cgroup caps** in this prototype, and no separate network namespace (bots share the host net, filtered by uid and the proxy).
-- Demo secrets are placeholders generated at setup. Do not put real credentials in `var/secrets.json` unless you accept that anyone with root can read them. That file is gitignored.
+The pid will differ on each run. After `stop`, the first three lines become `serve: stopped`, `broker socket: no`, and `nft table: absent`. The user lines remain until `teardown --purge`.
+
+### `botjail run`
+
+Runs a command as a named bot inside the sandbox:
+
+```bash
+./botjail.py run <bot> -- <cmd> [args...]
+```
+
+The bot name is `bot-a` or `bot-b`. Everything after `--` is the command. If serve is not running, the wrapper prints `botjail serve is not running (broker socket missing)` and exits.
+
+**Write a file as bot-a** (the file lives only in bot-a's home):
+
+```bash
+./botjail.py run bot-a -- /bin/sh -c 'printf "top-secret-a\n" > "$HOME/secret.txt" && chmod 600 "$HOME/secret.txt" && echo "wrote $HOME/secret.txt" && ls -l "$HOME/secret.txt"'
+```
+
+Expected output:
+
+```text
+wrote /home/botjail-a/secret.txt
+-rw------- 1 botjail-a botjail 13 ... /home/botjail-a/secret.txt
+```
+
+**What bot-b's sandbox can see.** Only its own home is mounted. `/home/botjail-a` and `/workspace` are not there:
+
+```bash
+./botjail.py run bot-b -- /bin/sh -c 'echo "ls /home:"; ls /home; echo; echo "ls /home/botjail-a:"; ls /home/botjail-a 2>&1; echo; echo "ls /workspace:"; ls /workspace 2>&1'
+```
+
+Expected output:
+
+```text
+ls /home:
+botjail-b
+
+ls /home/botjail-a:
+ls: cannot access '/home/botjail-a': No such file or directory
+
+ls /workspace:
+ls: cannot access '/workspace': No such file or directory
+```
+
+**Cross-home read, two ways.** Inside the sandbox the path is missing. Outside the sandbox, as the other user, mode `700` still denies the read:
+
+```bash
+./botjail.py run bot-b -- /bin/cat /home/botjail-a/secret.txt
+# cat: /home/botjail-a/secret.txt: No such file or directory
+
+# Direct OS read as botjail-b (no sandbox), still denied by mode 700:
+sudo -u botjail-b -H cat /home/botjail-a/secret.txt
+# cat: /home/botjail-a/secret.txt: Permission denied
+```
+
+### `botjail secret get`
+
+The client must run *inside* `botjail run` so the broker sees the bot's uid.
+
+**bot-a may read its own secret:**
+
+```bash
+./botjail.py run bot-a -- botjail secret get bot-a/db-password
+```
+
+Expected output (the demo placeholder, not a real credential):
+
+```text
+alpha-demo-secret-not-real
+```
+
+**bot-b may not read bot-a's secret:**
+
+```bash
+./botjail.py run bot-b -- botjail secret get bot-a/db-password
+```
+
+Expected output on stderr, non-zero exit:
+
+```text
+DENIED
+```
+
+bot-b can still read the name listed for it in `etc/policy.json` (`bot-b/api-token`).
+
+### Egress: allowlist, proxy deny, and nftables
+
+The wrapper points `HTTP_PROXY` / `HTTPS_PROXY` at that bot's proxy. `example.com` is allowlisted for both demo bots; `example.org` is not.
+
+```bash
+# Allowed: HTTPS to example.com through the proxy.
+./botjail.py run bot-a -- /usr/bin/curl -4 -sS -o /tmp/allow.out -w '%{http_code}\n' --connect-timeout 8 --max-time 12 https://example.com/
+# 200
+
+# Denied by the proxy: HTTPS to example.org.
+./botjail.py run bot-a -- /usr/bin/curl -4 -sS -o /tmp/deny.out -w '%{http_code}\n' --connect-timeout 8 --max-time 12 https://example.org/
+# curl: (56) CONNECT tunnel failed, response 403
+# 000
+
+# Direct connection, bypassing the proxy. nftables drops it.
+./botjail.py run bot-a -- /usr/bin/curl --noproxy '*' -4 -sS -o /tmp/direct.out -w '%{http_code}\n' --connect-timeout 5 --max-time 8 https://example.com/
+# curl: (7) Failed to connect to example.com port 443 after 1 ms: Could not connect to server
+# 000
+```
+
+### Logs
+
+```bash
+tail -n 20 var/logs/audit.log
+sudo tail -n 20 var/logs/proxy.log
+```
+
+A successful own-secret fetch is logged as `broker ALLOWED`. A cross-bot fetch is `broker DENIED`. Proxy lines look like `proxy ALLOWED bot=bot-a dest=example.com:443` and `proxy DENIED bot=bot-a dest=example.org:443`. Writing `$HOME/secret.txt` produces inotify `OPEN` / `MODIFY` / `CLOSE_WRITE` lines for that path. Full excerpts from a live 14/14 run are in [RESULTS.md](RESULTS.md).
+
+### `botjail stop` and `botjail teardown`
+
+`stop` ends serve and deletes the nftables table. `teardown` calls `stop` and, with `--purge`, also removes the demo users and homes. See [Setup Instructions](#setup-instructions).
+
+### `./demo.sh`
+
+Runs setup, starts serve, exercises every check above (including status and stop), and prints a result table. A passing run ends with `14 passed, 0 failed. OVERALL: PASS.` See [RESULTS.md](RESULTS.md) for the recorded table, a gif, and an mp4 of that run.
 
 ## License
 
