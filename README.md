@@ -40,6 +40,14 @@ It works in five steps:
 
 ![BotJail architecture](media/architecture.png)
 
+The figure is the high-level path. Fine details live here rather than on the diagram:
+
+- **Users.** Demo accounts are `botjail-a` (uid 9181) and `botjail-b` (uid 9182) in group `botjail` (gid 9180). Each home is mode `700`.
+- **Sandbox.** `botjail run` is `sudo -u <bot> bwrap`. `/usr` and `/etc` are mounted read-only; only that bot's home is mounted writable. Other homes, `/workspace`, and `/home/box` are not in the namespace.
+- **Broker.** Secrets stay in a root-only file. The broker is a Unix socket and authorizes with `SO_PEERCRED` (the kernel-reported UID), not a name the client can spoof.
+- **Egress.** Each bot has its own local HTTP(S) CONNECT proxy (ports 18791 and 18792). An nftables table named `botjail` matches `skuid`, allows DNS and that bot's proxy port, drops other outbound IPv4, and rejects IPv6.
+- **Audit.** `var/logs/audit.log` records runs, broker and proxy decisions, and inotify events under each home.
+
 ## Demo
 
 A live run of `./demo.sh` (paced so the result table is readable):
