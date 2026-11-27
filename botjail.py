@@ -114,6 +114,22 @@ def have_group(name: str) -> bool:
     return subprocess.run(["getent", "group", name], stdout=subprocess.DEVNULL).returncode == 0
 
 
+def pid_is_running(pid: int) -> bool:
+    # serve often runs as root; os.kill(pid, 0) as an unprivileged user
+    # raises PermissionError, which is not "not running".
+    if Path(f"/proc/{pid}").exists():
+        return True
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
 def cmd_setup(_args: argparse.Namespace) -> int:
     policy = load_policy()
     VAR.mkdir(parents=True, exist_ok=True)
@@ -582,9 +598,9 @@ def cmd_serve(_args: argparse.Namespace) -> int:
     if PID_PATH.exists():
         try:
             old = int(PID_PATH.read_text().strip())
-            os.kill(old, 0)
-            sys.exit(f"already running as pid {old}; run: botjail stop")
-        except (OSError, ValueError):
+            if pid_is_running(old):
+                sys.exit(f"already running as pid {old}; run: botjail stop")
+        except ValueError:
             pass
     PID_PATH.write_text(str(os.getpid()) + "\n")
     stop = threading.Event()
@@ -684,9 +700,8 @@ def cmd_status(_args: argparse.Namespace) -> int:
     if PID_PATH.exists():
         try:
             pid = int(PID_PATH.read_text().strip())
-            os.kill(pid, 0)
-            running = True
-        except (OSError, ValueError):
+            running = pid_is_running(pid)
+        except ValueError:
             running = False
     print(f"serve: {'running pid=' + str(pid) if running else 'stopped'}")
     print(f"broker socket: {'yes' if BROKER_SOCK.exists() else 'no'}")

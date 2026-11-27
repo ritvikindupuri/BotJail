@@ -26,7 +26,7 @@ It works in five steps:
 
 **The honest limit.** BotJail lowers the risk when work goes through `botjail run`. It does not stop a process that already has root on the shared computer, a kernel exploit, or a bot that is still allowed to run unsandboxed as the shared `box` user. The platform would have to launch bots only through this wrapper. Browser profiles and login stores are also not isolated here.
 
-**Demo result.** On this host, `./demo.sh` passed **8/8** tests: bot-b could not read bot-a's file (sandbox path missing, and mode `700` denied the direct OS read), the broker allowed bot-a's own secret and denied bot-b's request for it, and HTTPS to `example.com` was allowed while `example.org` was blocked.
+**Demo result.** On this host, `./demo.sh` passed **14/14** tests: setup created `700` homes, bot-b's sandbox could see only its own home, bot-b could not read bot-a's file (sandbox path missing, and mode `700` denied the direct OS read), the broker allowed bot-a's own secret and denied bot-b's request for it, HTTPS to `example.com` was allowed while `example.org` was blocked, nftables dropped a direct (no-proxy) connection, the audit and proxy logs recorded those events, and `status` / `stop` showed the nftables table come and go.
 
 ## Key Features
 
@@ -85,7 +85,9 @@ From a live `./demo.sh` run:
 
 | Test | Expected | Result | Status |
 | --- | --- | --- | --- |
+| setup: users and 700 homes | 700 | 700 | PASS |
 | serve starts | ready | ready | PASS |
+| bot-b sandbox sees only own home | own home | own home | PASS |
 | bot-a writes secret file | write OK | write OK | PASS |
 | bot-b reads bot-a file (sandbox) | DENIED | DENIED | PASS |
 | bot-b reads bot-a file (OS 700) | DENIED | DENIED | PASS |
@@ -93,8 +95,12 @@ From a live `./demo.sh` run:
 | bot-b gets bot-a secret from broker | DENIED | DENIED | PASS |
 | bot-a HTTPS to example.com (allowlist) | ALLOWED | ALLOWED | PASS |
 | bot-a HTTPS to example.org (blocked) | BLOCKED | BLOCKED | PASS |
+| nftables blocks direct (no proxy) | BLOCKED | BLOCKED | PASS |
+| audit and proxy logs record events | recorded | recorded | PASS |
+| status shows serve and nft table | running | running | PASS |
+| stop removes serve and nft table | stopped | stopped | PASS |
 
-**8 passed, 0 failed. OVERALL: PASS.**
+**14 passed, 0 failed. OVERALL: PASS.**
 
 ## Threat model
 

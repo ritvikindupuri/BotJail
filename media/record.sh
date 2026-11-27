@@ -17,5 +17,5 @@ if [[ $rc -eq 0 ]]; then
 else
   printf '  demo.sh finished: FAIL (exit %s)\n' "$rc"
 fi
-sleep 6
+sleep 7
 exit "$rc"

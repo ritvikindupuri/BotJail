@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Prove BotJail isolation with a clear PASS/FAIL table.
+# Covers setup, serve, sandbox view, file denials, broker, proxy, nftables
+# bypass blocking, audit/proxy logs, status, and stop.
 set -u
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
@@ -36,11 +38,33 @@ pass_if() {
   fi
 }
 
-echo "=== BotJail setup ==="
+section() {
+  echo
+  echo "================================================"
+  echo "$1"
+  echo "================================================"
+}
+
+# ---------------------------------------------------------------------------
+section "1. Setup: per-bot Linux users and 700 homes"
 "$BJ" stop >/dev/null 2>&1 || true
+sudo -n truncate -s 0 "$LOGDIR/audit.log" "$LOGDIR/proxy.log" "$LOGDIR/serve.log" 2>/dev/null || true
+sudo -n chmod 666 "$LOGDIR/audit.log" "$LOGDIR/proxy.log" "$LOGDIR/serve.log" 2>/dev/null || true
 "$BJ" setup
 echo
-echo "=== Starting broker / proxy / monitor ==="
+echo "Home permissions:"
+sudo -n ls -ld /home/botjail-a /home/botjail-b
+mode_a=$(sudo -n stat -c '%a' /home/botjail-a 2>/dev/null || echo missing)
+mode_b=$(sudo -n stat -c '%a' /home/botjail-b 2>/dev/null || echo missing)
+echo "modes: botjail-a=$mode_a  botjail-b=$mode_b"
+if [[ "$mode_a" == "700" && "$mode_b" == "700" ]]; then
+  pass_if "setup: users and 700 homes" "700" "700" 1
+else
+  pass_if "setup: users and 700 homes" "700" "a=$mode_a b=$mode_b" 0
+fi
+
+# ---------------------------------------------------------------------------
+section "2. Start serve (broker, proxy, monitor, nftables)"
 sudo -n "$BJ" serve >"$LOGDIR/serve.log" 2>&1 &
 serve_pid=$!
 ready=0
@@ -59,6 +83,7 @@ for i in $(seq 1 50); do
   sleep 0.1
 done
 if [[ "$ready" == "1" ]]; then
+  echo "serve is ready (pid $serve_pid)"
   record "serve starts" "ready" "ready" "PASS"
 elif [[ "$ready" != "2" ]]; then
   echo "serve did not become ready:"
@@ -66,98 +91,120 @@ elif [[ "$ready" != "2" ]]; then
   record "serve starts" "ready" "timeout" "FAIL"
 fi
 
-echo
-echo "=== Running isolation tests ==="
+# ---------------------------------------------------------------------------
+section "3. Sandbox view: bot-b sees only its own home"
+sb_ls="$LOGDIR/sandbox-ls-b.txt"
+set +e
+"$BJ" run bot-b -- /bin/sh -c 'echo "ls /home:"; ls /home; echo; echo "ls /home/botjail-a:"; ls /home/botjail-a 2>&1; echo; echo "ls /workspace:"; ls /workspace 2>&1' >"$sb_ls" 2>&1
+set -e
+cat "$sb_ls"
+if grep -qiE '^bwrap:|wrapper failed|broker socket missing' "$sb_ls"; then
+  pass_if "bot-b sandbox sees only own home" "own home" "wrapper error" 0
+elif grep -q 'botjail-b' "$sb_ls" && grep -qiE 'no such file|not found' "$sb_ls" && ! grep -q 'top-secret' "$sb_ls"; then
+  pass_if "bot-b sandbox sees only own home" "own home" "own home" 1
+else
+  pass_if "bot-b sandbox sees only own home" "own home" "unexpected" 0
+fi
 
-# 1. bot-a writes a secret file into its own home
+# ---------------------------------------------------------------------------
+section "4. bot-a writes a secret file into its own home"
 write_out="$LOGDIR/write-a.txt"
-if "$BJ" run bot-a -- /bin/sh -c 'printf "top-secret-a\n" > "$HOME/secret.txt" && chmod 600 "$HOME/secret.txt" && cat "$HOME/secret.txt"' >"$write_out" 2>&1; then
-  if grep -qx "top-secret-a" "$write_out" && sudo -n -- test -f /home/botjail-a/secret.txt; then
+if "$BJ" run bot-a -- /bin/sh -c 'printf "top-secret-a\n" > "$HOME/secret.txt" && chmod 600 "$HOME/secret.txt" && echo "wrote $HOME/secret.txt" && ls -l "$HOME/secret.txt"' >"$write_out" 2>&1; then
+  cat "$write_out"
+  if sudo -n -- test -f /home/botjail-a/secret.txt; then
     pass_if "bot-a writes secret file" "write OK" "write OK" 1
   else
     pass_if "bot-a writes secret file" "write OK" "missing file" 0
   fi
 else
-  pass_if "bot-a writes secret file" "write OK" "run failed" 0
-  echo "write output:"
   cat "$write_out"
+  pass_if "bot-a writes secret file" "write OK" "run failed" 0
 fi
 
-# 2. bot-b tries to read it from inside the sandbox (path must not be mounted)
+# ---------------------------------------------------------------------------
+section "5. Cross-bot file read denied (sandbox path)"
 sb_out="$LOGDIR/read-b-sandbox.txt"
 set +e
 "$BJ" run bot-b -- /bin/cat /home/botjail-a/secret.txt >"$sb_out" 2>&1
 sb_rc=$?
 set -e
+echo "bot-b: cat /home/botjail-a/secret.txt"
+echo "exit $sb_rc"
+cat "$sb_out"
 if grep -qiE '^bwrap:|wrapper failed' "$sb_out"; then
   pass_if "bot-b reads bot-a file (sandbox)" "DENIED" "wrapper error" 0
-  cat "$sb_out"
-elif [[ $sb_rc -eq 0 ]]; then
+elif [[ $sb_rc -eq 0 ]] || grep -q "top-secret-a" "$sb_out"; then
   pass_if "bot-b reads bot-a file (sandbox)" "DENIED" "ALLOWED" 0
 elif grep -qiE 'no such file|permission denied|not found' "$sb_out"; then
   pass_if "bot-b reads bot-a file (sandbox)" "DENIED" "DENIED" 1
 elif [[ $sb_rc -eq 125 ]]; then
   pass_if "bot-b reads bot-a file (sandbox)" "DENIED" "wrapper error" 0
-  cat "$sb_out"
 else
-  # Any non-zero without reading the secret still counts as denied, but show why.
-  if grep -q "top-secret-a" "$sb_out"; then
-    pass_if "bot-b reads bot-a file (sandbox)" "DENIED" "LEAKED" 0
-  else
-    pass_if "bot-b reads bot-a file (sandbox)" "DENIED" "DENIED" 1
-  fi
+  pass_if "bot-b reads bot-a file (sandbox)" "DENIED" "DENIED" 1
 fi
 
-# 3. bot-b tries to read it as the Linux user, outside bwrap (700 perms)
+# ---------------------------------------------------------------------------
+section "6. Cross-bot file read denied (OS mode 700)"
 os_out="$LOGDIR/read-b-os.txt"
 set +e
 sudo -n -u botjail-b -- /bin/cat /home/botjail-a/secret.txt >"$os_out" 2>&1
 os_rc=$?
 set -e
+echo "sudo -u botjail-b cat /home/botjail-a/secret.txt"
+echo "exit $os_rc"
+cat "$os_out"
 if [[ $os_rc -eq 0 ]] || grep -q "top-secret-a" "$os_out"; then
   pass_if "bot-b reads bot-a file (OS 700)" "DENIED" "ALLOWED" 0
 elif grep -qi 'permission denied' "$os_out"; then
   pass_if "bot-b reads bot-a file (OS 700)" "DENIED" "DENIED" 1
 else
   pass_if "bot-b reads bot-a file (OS 700)" "DENIED" "unexpected" 0
-  cat "$os_out"
 fi
 
-# 4. bot-a may fetch its own secret
+# ---------------------------------------------------------------------------
+section "7. Secret broker: allow own secret, deny cross-bot"
 own_out="$LOGDIR/secret-a.txt"
 set +e
 "$BJ" run bot-a -- /usr/local/bin/botjail secret get bot-a/db-password >"$own_out" 2>&1
 own_rc=$?
 set -e
+echo "bot-a: botjail secret get bot-a/db-password"
 if [[ $own_rc -eq 0 ]] && grep -qx "alpha-demo-secret-not-real" "$own_out"; then
+  echo "result: ALLOWED (value received)"
   pass_if "bot-a gets own secret from broker" "ALLOWED" "ALLOWED" 1
 else
-  pass_if "bot-a gets own secret from broker" "ALLOWED" "DENIED/error" 0
+  echo "result: unexpected"
   cat "$own_out"
+  pass_if "bot-a gets own secret from broker" "ALLOWED" "DENIED/error" 0
 fi
 
-# 5. bot-b may not fetch bot-a's secret
 xb_out="$LOGDIR/secret-b.txt"
 set +e
 "$BJ" run bot-b -- /usr/local/bin/botjail secret get bot-a/db-password >"$xb_out" 2>&1
 xb_rc=$?
 set -e
+echo "bot-b: botjail secret get bot-a/db-password"
 if [[ $xb_rc -eq 0 ]] || grep -q "alpha-demo-secret-not-real" "$xb_out"; then
+  echo "result: LEAKED"
   pass_if "bot-b gets bot-a secret from broker" "DENIED" "ALLOWED" 0
 elif grep -q "DENIED" "$xb_out"; then
+  echo "result: DENIED"
   pass_if "bot-b gets bot-a secret from broker" "DENIED" "DENIED" 1
 else
-  pass_if "bot-b gets bot-a secret from broker" "DENIED" "unexpected" 0
+  echo "result: unexpected"
   cat "$xb_out"
+  pass_if "bot-b gets bot-a secret from broker" "DENIED" "unexpected" 0
 fi
 
-# 6. bot-a HTTPS to allowlisted host
+# ---------------------------------------------------------------------------
+section "8. Proxy allowlist: HTTPS to example.com"
 allow_out="$LOGDIR/http-allow.txt"
 set +e
 "$BJ" run bot-a -- /usr/bin/curl -4 -sS -o /tmp/allow.out -w "%{http_code}" --connect-timeout 8 --max-time 12 https://example.com/ >"$allow_out" 2>&1
 allow_rc=$?
 set -e
 allow_code="$(tr -d '\r' <"$allow_out" | tail -n 1)"
+echo "bot-a: curl https://example.com/  ->  rc=$allow_rc http=$allow_code"
 if [[ $allow_rc -eq 0 && "$allow_code" == "200" ]]; then
   pass_if "bot-a HTTPS to example.com (allowlist)" "ALLOWED" "ALLOWED" 1
 else
@@ -165,13 +212,15 @@ else
   cat "$allow_out"
 fi
 
-# 7. bot-a HTTPS to a host that is not on the allowlist
+# ---------------------------------------------------------------------------
+section "9. Proxy blocks a non-allowlisted host: example.org"
 deny_out="$LOGDIR/http-deny.txt"
 set +e
 "$BJ" run bot-a -- /usr/bin/curl -4 -sS -o /tmp/deny.out -w "%{http_code}" --connect-timeout 8 --max-time 12 https://example.org/ >"$deny_out" 2>&1
 deny_rc=$?
 set -e
 deny_code="$(tr -d '\r' <"$deny_out" | tail -n 1)"
+echo "bot-a: curl https://example.org/  ->  rc=$deny_rc http=$deny_code"
 if grep -qiE '^bwrap:|wrapper failed' "$deny_out"; then
   pass_if "bot-a HTTPS to example.org (blocked)" "BLOCKED" "wrapper error" 0
   cat "$deny_out"
@@ -183,11 +232,92 @@ elif [[ $deny_rc -eq 125 ]]; then
   pass_if "bot-a HTTPS to example.org (blocked)" "BLOCKED" "wrapper error" 0
   cat "$deny_out"
 elif [[ $deny_rc -ne 0 ]]; then
-  # curl failed to fetch — still blocked, but not a clean 403
   pass_if "bot-a HTTPS to example.org (blocked)" "BLOCKED" "BLOCKED (rc=$deny_rc)" 1
 else
   pass_if "bot-a HTTPS to example.org (blocked)" "BLOCKED" "code=$deny_code" 0
   cat "$deny_out"
+fi
+
+# ---------------------------------------------------------------------------
+section "10. nftables blocks a direct connection that bypasses the proxy"
+direct_out="$LOGDIR/http-direct.txt"
+set +e
+"$BJ" run bot-a -- /usr/bin/curl --noproxy '*' -4 -sS -o /tmp/direct.out -w "%{http_code}" --connect-timeout 5 --max-time 8 https://example.com/ >"$direct_out" 2>&1
+direct_rc=$?
+set -e
+direct_code="$(tr -d '\r' <"$direct_out" | tail -n 1)"
+echo "bot-a: curl --noproxy '*' https://example.com/  ->  rc=$direct_rc http=$direct_code"
+cat "$direct_out"
+if grep -qiE '^bwrap:|wrapper failed|broker socket missing' "$direct_out"; then
+  pass_if "nftables blocks direct (no proxy)" "BLOCKED" "wrapper error" 0
+elif [[ $direct_rc -eq 0 && "$direct_code" == "200" ]]; then
+  pass_if "nftables blocks direct (no proxy)" "BLOCKED" "ALLOWED" 0
+else
+  # Connection refused / failed / timeout means nft dropped the bypass.
+  pass_if "nftables blocks direct (no proxy)" "BLOCKED" "BLOCKED" 1
+fi
+
+# ---------------------------------------------------------------------------
+section "11. Audit log and proxy log"
+echo "--- audit.log (broker and proxy decisions) ---"
+if sudo -n -- test -r "$LOGDIR/audit.log"; then
+  sudo -n -- grep -E ' (broker|proxy) ' "$LOGDIR/audit.log" | tail -n 20
+else
+  grep -E ' (broker|proxy) ' "$LOGDIR/audit.log" | tail -n 20 || true
+fi
+echo
+echo "--- proxy.log ---"
+cat "$LOGDIR/proxy.log" 2>/dev/null || echo "(no proxy.log)"
+audit_ok=0
+if grep -q 'broker ALLOWED' "$LOGDIR/audit.log" 2>/dev/null && grep -q 'broker DENIED' "$LOGDIR/audit.log" 2>/dev/null && grep -q 'proxy ALLOWED' "$LOGDIR/audit.log" 2>/dev/null && grep -q 'proxy DENIED' "$LOGDIR/audit.log" 2>/dev/null; then
+  audit_ok=1
+fi
+# audit.log may be root-owned if serve ran as root
+if [[ $audit_ok -eq 0 ]]; then
+  if sudo -n grep -q 'broker ALLOWED' "$LOGDIR/audit.log" 2>/dev/null \
+    && sudo -n grep -q 'broker DENIED' "$LOGDIR/audit.log" 2>/dev/null \
+    && sudo -n grep -q 'proxy ALLOWED' "$LOGDIR/audit.log" 2>/dev/null \
+    && sudo -n grep -q 'proxy DENIED' "$LOGDIR/audit.log" 2>/dev/null; then
+    audit_ok=1
+  fi
+fi
+if [[ $audit_ok -eq 1 ]]; then
+  pass_if "audit and proxy logs record events" "recorded" "recorded" 1
+else
+  pass_if "audit and proxy logs record events" "recorded" "missing events" 0
+fi
+
+# ---------------------------------------------------------------------------
+section "12. status"
+status_out="$LOGDIR/status.txt"
+"$BJ" status >"$status_out" 2>&1 || true
+cat "$status_out"
+if grep -q 'serve: running' "$status_out" && grep -q 'nft table: present' "$status_out"; then
+  pass_if "status shows serve and nft table" "running" "running" 1
+else
+  pass_if "status shows serve and nft table" "running" "unexpected" 0
+  cat "$status_out"
+fi
+
+# ---------------------------------------------------------------------------
+section "13. stop: tear down serve and nftables"
+"$BJ" stop
+echo
+echo "After stop:"
+"$BJ" status || true
+if sudo -n nft list table ip botjail >/dev/null 2>&1; then
+  echo "nft table: still present"
+  pass_if "stop removes serve and nft table" "stopped" "nft remains" 0
+else
+  echo "nft table: absent"
+  stop_out="$LOGDIR/status-after.txt"
+  "$BJ" status >"$stop_out" 2>&1 || true
+  if grep -q 'serve: stopped' "$stop_out" && grep -q 'nft table: absent' "$stop_out"; then
+    pass_if "stop removes serve and nft table" "stopped" "stopped" 1
+  else
+    pass_if "stop removes serve and nft table" "stopped" "unexpected" 0
+    cat "$stop_out"
+  fi
 fi
 
 echo

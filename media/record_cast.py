@@ -12,7 +12,7 @@ import sys
 import termios
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-COLS, ROWS = 100, 34
+COLS, ROWS = 100, 42
 CAST = os.path.join(ROOT, "media", "demo.cast")
 
 
