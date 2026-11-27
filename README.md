@@ -16,6 +16,8 @@ If several agents share one computer, a compromised or confused bot can read ano
 
 It is not a patch to the agent platform itself. The demo uses two bots only (`bot-a` and `bot-b`) and does not touch real agent data.
 
+BotJail does not require Grok Bot. `bot-a` and `bot-b` are demo Linux users standing in for agents, and the prototype runs on any Linux host with bubblewrap and nftables. Grok Bot's shared computer is the motivating use case. Real agents are protected only if their commands go through `botjail run`.
+
 Each demo bot gets a real Linux user and a home directory mode `700`. `botjail run` starts the command as that user inside a bubblewrap sandbox that mounts only that home, plus read-only system directories. Secrets live in a root-only file and are handed out through a Unix-socket broker that authorizes with the kernel-reported UID (`SO_PEERCRED`). Outbound HTTP(S) goes through a per-bot CONNECT proxy with a host allowlist, and an nftables table named `botjail` drops any other outbound traffic from those UIDs (DNS and that bot's proxy port are allowed). Runs, broker and proxy decisions, and file events under each home are written to an audit log.
 
 **The honest limit.** BotJail lowers the risk when work goes through `botjail run`. It does not stop a process that already has root on the shared computer, a kernel exploit, or a bot that is still allowed to run unsandboxed as the shared `box` user. The platform would have to launch bots only through this wrapper. Browser profiles and login stores are also not isolated here.
@@ -40,11 +42,11 @@ On this host, `./demo.sh` passed **14/14** tests. The table, recordings, and log
 
 The diagram is a single top-to-bottom path. Numbered peach badges on the figure match the steps below. Fine implementation details (UIDs, socket credentials, nftables match keys, ports) are in [Tech Stack](#tech-stack).
 
-1. **Each bot gets its own Linux user.** `botjail setup` creates the `botjail` group and one user per demo bot, with home mode `700`. In the figure, `bot-a` and `bot-b` share a Linux host but not a uid or a home.
-2. **The sandbox hides every other home.** `botjail run` is `sudo -u <bot> bwrap`. Only that bot's home is mounted writable. A cross-home read is denied: inside the sandbox the other home is missing, and on the host the mode `700` directory rejects the other uid.
-3. **A bot can only read its own secrets.** The secret broker is a Unix socket. It releases a secret only when `SO_PEERCRED` says the caller is the uid that owns that name in `etc/policy.json`.
-4. **Listed hosts only.** Each bot has its own local HTTP(S) CONNECT proxy. Allowlisted hosts (for the demo, `example.com`) go through; `example.org` is denied by the proxy, and a direct connection that bypasses the proxy is dropped by nftables.
-5. **Runs and denials are written to the audit log.** `var/logs/audit.log` records runs, broker and proxy decisions, and inotify events under each home. `var/logs/proxy.log` records proxy allow and deny lines.
+1. **Each bot gets its own Linux user.** `botjail setup` runs `/usr/sbin/useradd -u 9181 -g botjail -d /home/botjail-a -m -s /usr/sbin/nologin -c '…' botjail-a` (and the same for `botjail-b` with uid 9182), then `chmod 700` on each home. In the figure, `bot-a` and `bot-b` share a Linux host but not a uid or a home.
+2. **The sandbox hides every other home.** `botjail run` launches `sudo -n -u botjail-a -H -- bwrap --unshare-pid … --ro-bind /usr /usr --ro-bind /etc /etc --bind /home/botjail-a /home/botjail-a …` (and the same for `botjail-b`). Only that bot's home is mounted writable. A cross-home read is denied: inside the sandbox the other home is missing, and on the host the mode `700` directory rejects the other uid.
+3. **A bot can only read its own secrets.** Inside the sandbox the client is `botjail secret get bot-a/db-password`, which connects to the Unix socket at `/run/botjail/broker.sock`. The broker releases a secret only when `SO_PEERCRED` says the caller is the uid that owns that name in `etc/policy.json`.
+4. **Listed hosts only.** Each bot has its own local HTTP(S) CONNECT proxy. Serve loads the filter with `nft -f var/run/botjail.nft`; the table matches `meta skuid` (for bot-a, `meta skuid 9181 ip daddr 127.0.0.1 tcp dport 18791 accept`, then DNS, then `meta skuid 9181 reject`). Allowlisted hosts (for the demo, `example.com`) go through; `example.org` is denied by the proxy, and a direct connection that bypasses the proxy is dropped by nftables.
+5. **Runs and denials are written to the audit log.** Serve watches each home with `inotify_add_watch` on `/home/botjail-a` and `/home/botjail-b` and appends events to `var/logs/audit.log`. `var/logs/proxy.log` records proxy allow and deny lines. You can follow the audit log with `tail -f var/logs/audit.log`.
 
 ## Tech Stack
 

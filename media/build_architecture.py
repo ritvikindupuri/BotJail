@@ -29,6 +29,9 @@ CROP_DIR = Path("/tmp/botjail-arch-crops")
 FONT_PATH = Path(
     "/usr/share/fonts/truetype/sand-box/google/Inter/Inter-VariableFont_opsz,wght.ttf"
 )
+MONO_PATH = Path(
+    "/usr/share/fonts/truetype/sand-box/google/JetBrains Mono/JetBrainsMono-VariableFont_wght.ttf"
+)
 
 YELLOW = "#FF9800"
 VIOLET = "#9159FE"
@@ -47,7 +50,7 @@ DENY = "#E11D48"
 ALLOW = "#15803D"
 
 # Logical (1x) canvas. PNG is rendered at SCALE.
-W, H = 1120, 852
+W, H = 1120, 984
 SCALE = 2
 PAD = 24  # minimum card / panel content padding
 PILL_H = 24
@@ -59,6 +62,28 @@ PILL_SIZE = 11
 NAME_SIZE = 14
 GROUP_SIZE = 12
 PAGE_TITLE = 28
+CHIP_SIZE = 10
+CHIP_H = 22
+CHIP_PAD_X = 10
+CHIP_BG = "#EEF0F3"
+CHIP_EDGE = "#E4E6EA"
+
+# Exact commands from botjail.py, shortened with … only where the argv is long.
+# useradd + chmod 700: cmd_setup. bwrap: cmd_run. secret get + socket: secret_get_client
+# and cmd_run --bind/--setenv BOTJAIL_BROKER. nft -f + meta skuid rules: nft_apply
+# (the process runs nft -f, not nft add rule). inotify_add_watch: Inotify.add; log path
+# is AUDIT_LOG (var/logs/audit.log). The monitor does not exec inotifywait.
+CHIP_USER = (
+    "/usr/sbin/useradd -u 9181 -g botjail -d /home/botjail-a -m "
+    "-s /usr/sbin/nologin -c '…' botjail-a && chmod 700 /home/botjail-a"
+)
+CHIP_BWRAP = (
+    "sudo -n -u botjail-a -H -- bwrap --unshare-pid … "
+    "--ro-bind /usr /usr --ro-bind /etc /etc --bind /home/botjail-a /home/botjail-a …"
+)
+CHIP_SECRET = "/run/botjail/broker.sock  botjail secret get bot-a/db-password"
+CHIP_NFT = "nft -f var/run/botjail.nft  # meta skuid 9181 … reject"
+CHIP_AUDIT = "inotify_add_watch /home/botjail-a /home/botjail-b  # var/logs/audit.log"
 
 
 def font(size: float, weight: int = 400) -> ImageFont.FreeTypeFont:
@@ -71,6 +96,16 @@ def font(size: float, weight: int = 400) -> ImageFont.FreeTypeFont:
 def text_w(s: str, size: float, weight: int = 400) -> float:
     # Slightly conservative vs Chrome's Inter so asserts stay valid at 2x.
     return float(font(size, weight).getlength(s)) * 1.02
+
+
+def mono_font(size: float, weight: int = 400) -> ImageFont.FreeTypeFont:
+    f = ImageFont.truetype(str(MONO_PATH), int(round(size)))
+    f.set_variation_by_axes([float(weight)])
+    return f
+
+
+def mono_w(s: str, size: float = CHIP_SIZE, weight: int = 400) -> float:
+    return float(mono_font(size, weight).getlength(s)) * 1.02
 
 
 @dataclass
@@ -280,6 +315,7 @@ def build() -> tuple[str, Layout]:
   </defs>
   <style>
     text {{ font-family: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif; fill: {INK}; }}
+    text.code {{ font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }}
   </style>"""
     )
 
@@ -408,12 +444,38 @@ def build() -> tuple[str, Layout]:
             pad=0,
         )
 
+    def code_chip(name: str, text: str, cx: float, top: float, container: Box, pad: float = PAD) -> float:
+        """One-line grey monospace chip, centered at cx, top at `top`. Must stay inside container."""
+        tw = mono_w(text)
+        w = tw + 2 * CHIP_PAD_X
+        h = CHIP_H
+        left = cx - w / 2
+        right = left + w
+        L.check_text(name, text, left, right, container, pad)
+        if top < container.t + pad - 0.01 or top + h > container.b - pad + 0.01:
+            L.errors.append(
+                f"{name}: chip vertical overflow top={top:.1f} h={h} in {container.name} "
+                f"[{container.t + pad:.1f},{container.b - pad:.1f}]"
+            )
+        L.add_box(name, left, top, w, h)
+        L.svg.append(
+            f'<rect x="{left:.1f}" y="{top:.1f}" width="{w:.1f}" height="{h}" '
+            f'rx="6" fill="{CHIP_BG}" stroke="{CHIP_EDGE}"/>'
+        )
+        baseline = top + h / 2 + CHIP_SIZE * 0.35
+        L.svg.append(
+            f'<text class="code" x="{cx:.1f}" y="{baseline:.1f}" font-size="{CHIP_SIZE}" '
+            f'font-weight="400" text-anchor="middle" fill="{INK}">{esc(text)}</text>'
+        )
+        return top + h
+
     def badge_on_card(n: int, card: Box) -> None:
         # Top-right corner, clear of the left-aligned icon + title.
         number_badge(n, card.r - 18, card.t + 18, card)
 
     # ----- Panel 1: shared computer (tight, captions stay inside) -----
-    p1_h = 154
+    # Header + avatars + one command chip under the captions.
+    p1_h = 190
     p1 = panel(
         "shared-computer", px, 64, panel_w, p1_h,
         "Each bot gets its own Linux user",
@@ -444,6 +506,9 @@ def build() -> tuple[str, Layout]:
     L.svg.append(icon_at("linux", linux_cx, avatar_cy - 8, 36))
     L.text("Linux host", linux_cx, avatar_cy + 28, size=CAP_SIZE, weight=600, fill=MUTED, anchor="middle", container=linux_box, pad=0)
 
+    # Command chip sits below the "Grok Bot agent" captions, inside the panel.
+    code_chip("chip-user", CHIP_USER, p1.cx, avatar_cy + 68 + 14, p1, pad=16)
+
     a1_y1, a1_y2 = p1.b + 6, p1.b + 34
     arrow(p1.cx, a1_y1, p1.cx, a1_y2)
     L.text("botjail run", p1.cx + 52, (a1_y1 + a1_y2) / 2 + 4, size=11, weight=500, fill=MUTED, anchor="middle", container=page, pad=20)
@@ -453,7 +518,7 @@ def build() -> tuple[str, Layout]:
     sb_w = PAD + ICON + 12 + sb_text + PAD
     sb_h = PAD + max(ICON, TITLE_SIZE + CAP_SIZE + 4) + PAD
     pair_gap = 140
-    p2_h = 40 + sb_h + 24
+    p2_h = 40 + sb_h + 12 + CHIP_H + 20
     p2 = panel("sandboxes", px, a1_y2 + 8, panel_w, p2_h, "The sandbox hides every other home")
     pair_w = sb_w * 2 + pair_gap
     cax = p2.cx - pair_w / 2
@@ -470,6 +535,9 @@ def build() -> tuple[str, Layout]:
     # Badge 2 sits just above the DENIED pill, still inside the panel and
     # clear of the cards and the dashed arrow.
     number_badge(2, gap_cx, cay - 2, p2)
+    # The bwrap argv does not fit inside the compact sandbox cards; the
+    # chip sits in the panel under the pair, still in this element.
+    code_chip("chip-bwrap", CHIP_BWRAP, p2.cx, ca.b + 12, p2, pad=16)
 
     a2_y1, a2_y2 = p2.b + 6, p2.b + 34
     arrow(p2.cx, a2_y1, p2.cx, a2_y2)
@@ -477,11 +545,16 @@ def build() -> tuple[str, Layout]:
     # ----- Panel 3: broker + egress -----
     title_row_h = max(ICON, TITLE_SIZE + CAP_SIZE + 4)
     def card_h(n_pills: int) -> float:
-        return PAD + title_row_h + 12 + n_pills * PILL_H + max(0, n_pills - 1) * PILL_GAP + PAD
+        return PAD + title_row_h + 12 + n_pills * PILL_H + max(0, n_pills - 1) * PILL_GAP + 12 + CHIP_H + PAD
     broker_h = card_h(2)
     egress_h = card_h(3)
-    ctrl_w = 300
-    ctrl_gap = 140
+    chip_need = max(mono_w(CHIP_SECRET), mono_w(CHIP_NFT)) + 2 * CHIP_PAD_X
+    ctrl_w = max(300.0, chip_need + 2 * PAD)
+    inset = 24
+    avail = panel_w - 2 * inset
+    ctrl_gap = max(56.0, avail - 2 * ctrl_w)
+    if 2 * ctrl_w + 56 > avail + 0.01:
+        L.errors.append(f"control cards too wide: 2*{ctrl_w:.1f}+56 > {avail:.1f}")
     p3_h = 40 + max(broker_h, egress_h) + 24
     p3 = panel("control", px, a2_y2 + 8, panel_w, p3_h, "Secrets and egress")
     pair3_w = ctrl_w * 2 + ctrl_gap
@@ -497,6 +570,10 @@ def build() -> tuple[str, Layout]:
         ("example.org  DENIED", "deny"),
         ("direct  DENIED", "deny"),
     ], row_e + 12)
+    def pills_bottom(row: float, n: int) -> float:
+        return row + 12 + n * PILL_H + max(0, n - 1) * PILL_GAP
+    code_chip("chip-secret", CHIP_SECRET, broker.cx, pills_bottom(row_b, 2) + 12, broker)
+    code_chip("chip-nft", CHIP_NFT, egress.cx, pills_bottom(row_e, 3) + 12, egress)
     badge_on_card(3, broker)
     badge_on_card(4, egress)
 
@@ -506,12 +583,14 @@ def build() -> tuple[str, Layout]:
     # ----- Compact audit card (no full-width empty bar) -----
     audit_cap = "Runs, denials, and file events"
     audit_text = max(text_w("Audit log", TITLE_SIZE, 700), text_w(audit_cap, CAP_SIZE, 400))
-    audit_w = PAD + ICON + 12 + audit_text + 36 + PAD
-    audit_h = PAD + max(ICON, TITLE_SIZE + CAP_SIZE + 4) + PAD
+    audit_chip_w = mono_w(CHIP_AUDIT) + 2 * CHIP_PAD_X
+    audit_w = max(PAD + ICON + 12 + audit_text + 36 + PAD, audit_chip_w + 2 * PAD)
+    audit_h = PAD + max(ICON, TITLE_SIZE + CAP_SIZE + 4) + 12 + CHIP_H + PAD
     audit = card_rect("audit-card", px + (panel_w - audit_w) / 2, a3_y2 + 8, audit_w, audit_h)
     # Keep a named box so section crops still work.
     L.add_box("audit", audit.x - 8, audit.y - 8, audit.w + 16, audit.h + 16)
-    icon_title_row(audit, list_icon, "Audit log", audit_cap, audit.y + (audit.h - 36) / 2)
+    icon_title_row(audit, list_icon, "Audit log", audit_cap, audit.y + PAD)
+    code_chip("chip-audit", CHIP_AUDIT, audit.cx, audit.b - PAD - CHIP_H, audit)
     badge_on_card(5, audit)
 
     content_end = audit.b + 32
@@ -530,6 +609,11 @@ def render_png(svg_path: Path, png_path: Path) -> None:
     font-family: Inter;
     src: url('file://{FONT_PATH}') format('truetype');
     font-weight: 100 900;
+  }}
+  @font-face {{
+    font-family: 'JetBrains Mono';
+    src: url('file://{MONO_PATH}') format('truetype');
+    font-weight: 100 800;
   }}
 </style>
 <img src="architecture.svg" width="{W}" height="{H}" alt="">
