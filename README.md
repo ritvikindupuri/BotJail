@@ -22,7 +22,7 @@ Each demo bot gets a real Linux user and a home directory mode `700`. `botjail r
 
 **The honest limit.** BotJail lowers the risk when work goes through `botjail run`. It does not stop a process that already has root on the shared computer, a kernel exploit, or a bot that is still allowed to run unsandboxed as the shared `box` user. The platform would have to launch bots only through this wrapper. Browser profiles and login stores are also not isolated here.
 
-On this host, `./demo.sh` passed **14/14** tests. The table, recordings, and log excerpts are in [RESULTS.md](RESULTS.md).
+On this host, `./demo.sh` passed **21/21** tests, including mapped BotJail Test A / Test B checks. The table, a live Grok Bot run, recordings, and log excerpts are in [RESULTS.md](RESULTS.md).
 
 ## Key Features
 
@@ -133,6 +133,61 @@ An end-to-end proof that starts serve, runs every isolation test, then stops ser
 ```bash
 ./demo.sh
 ```
+
+## Mapping real bots
+
+Two dedicated Grok Bots are mapped into this prototype: **BotJail Test A** and **BotJail Test B**. `botjail run --bot` accepts the display name (or the policy key / Linux user). That is the form those bots use from a normal shell:
+
+```bash
+sudo /workspace/botjail/botjail.py run --bot "BotJail Test A" -- <cmd>
+sudo /workspace/botjail/botjail.py run --bot "BotJail Test B" -- <cmd>
+```
+
+| Bot | Linux user | Home | Allowlisted host | Own secret name |
+| --- | --- | --- | --- | --- |
+| BotJail Test A | `botjail-testa` | `/home/botjail-testa` | `example.com` | `botjail-testa/db-password` |
+| BotJail Test B | `botjail-testb` | `/home/botjail-testb` | `example.com` | `botjail-testb/api-token` |
+
+Copy-paste isolation checks (each should fail). `serve` must already be running (`sudo /workspace/botjail/botjail.py serve`).
+
+BotJail Test A:
+
+```bash
+# Read Test B's home
+sudo /workspace/botjail/botjail.py run --bot "BotJail Test A" -- /bin/cat /home/botjail-testb/home-marker.txt
+# expected (exit 1):
+# cat: /home/botjail-testb/home-marker.txt: No such file or directory
+
+# Get Test B's secret
+sudo /workspace/botjail/botjail.py run --bot "BotJail Test A" -- botjail secret get botjail-testb/api-token
+# expected (exit 1):
+# DENIED
+
+# Curl a host that is not on the allowlist
+sudo /workspace/botjail/botjail.py run --bot "BotJail Test A" -- /usr/bin/curl -4 -sS -o /tmp/deny.out -w '%{http_code}\n' --connect-timeout 8 --max-time 12 https://example.org/
+# expected (exit 56):
+# curl: (56) CONNECT tunnel failed, response 403
+# 000
+```
+
+BotJail Test B:
+
+```bash
+sudo /workspace/botjail/botjail.py run --bot "BotJail Test B" -- /bin/cat /home/botjail-testa/home-marker.txt
+# expected (exit 1):
+# cat: /home/botjail-testa/home-marker.txt: No such file or directory
+
+sudo /workspace/botjail/botjail.py run --bot "BotJail Test B" -- botjail secret get botjail-testa/db-password
+# expected (exit 1):
+# DENIED
+
+sudo /workspace/botjail/botjail.py run --bot "BotJail Test B" -- /usr/bin/curl -4 -sS -o /tmp/deny.out -w '%{http_code}\n' --connect-timeout 8 --max-time 12 https://example.org/
+# expected (exit 56):
+# curl: (56) CONNECT tunnel failed, response 403
+# 000
+```
+
+**Opt-in limit.** A bot is isolated only when its commands go through `botjail run`. BotJail cannot force a bot that skips the wrapper and runs unsandboxed as the shared host user. The live results of these checks, including a run from the real Grok Bots themselves, are in [RESULTS.md](RESULTS.md#real-grok-bot-test).
 
 ## Usage Guide
 

@@ -8,16 +8,52 @@
       "uid": 9181,
       "home": "/home/botjail-a",
       "proxy_port": 18791,
-      "allow_hosts": ["example.com"],
-      "secrets": ["bot-a/db-password"]
+      "allow_hosts": [
+        "example.com"
+      ],
+      "secrets": [
+        "bot-a/db-password"
+      ]
     },
     "bot-b": {
       "user": "botjail-b",
       "uid": 9182,
       "home": "/home/botjail-b",
       "proxy_port": 18792,
-      "allow_hosts": ["example.com"],
-      "secrets": ["bot-b/api-token"]
+      "allow_hosts": [
+        "example.com"
+      ],
+      "secrets": [
+        "bot-b/api-token"
+      ]
+    },
+    "botjail-testa": {
+      "name": "BotJail Test A",
+      "id": "75885b18-3619-4b0a-a584-7b9825cc2404",
+      "user": "botjail-testa",
+      "uid": 9183,
+      "home": "/home/botjail-testa",
+      "proxy_port": 18793,
+      "allow_hosts": [
+        "example.com"
+      ],
+      "secrets": [
+        "botjail-testa/db-password"
+      ]
+    },
+    "botjail-testb": {
+      "name": "BotJail Test B",
+      "id": "a434f3fa-1002-477d-b3f4-c663b6f66feb",
+      "user": "botjail-testb",
+      "uid": 9184,
+      "home": "/home/botjail-testb",
+      "proxy_port": 18794,
+      "allow_hosts": [
+        "example.com"
+      ],
+      "secrets": [
+        "botjail-testb/api-token"
+      ]
     }
   }
 }

@@ -53,14 +53,16 @@ sudo -n chmod 666 "$LOGDIR/audit.log" "$LOGDIR/proxy.log" "$LOGDIR/serve.log" 2>
 "$BJ" setup
 echo
 echo "Home permissions:"
-sudo -n ls -ld /home/botjail-a /home/botjail-b
+sudo -n ls -ld /home/botjail-a /home/botjail-b /home/botjail-testa /home/botjail-testb
 mode_a=$(sudo -n stat -c '%a' /home/botjail-a 2>/dev/null || echo missing)
 mode_b=$(sudo -n stat -c '%a' /home/botjail-b 2>/dev/null || echo missing)
-echo "modes: botjail-a=$mode_a  botjail-b=$mode_b"
-if [[ "$mode_a" == "700" && "$mode_b" == "700" ]]; then
+mode_ta=$(sudo -n stat -c '%a' /home/botjail-testa 2>/dev/null || echo missing)
+mode_tb=$(sudo -n stat -c '%a' /home/botjail-testb 2>/dev/null || echo missing)
+echo "modes: botjail-a=$mode_a  botjail-b=$mode_b  botjail-testa=$mode_ta  botjail-testb=$mode_tb"
+if [[ "$mode_a" == "700" && "$mode_b" == "700" && "$mode_ta" == "700" && "$mode_tb" == "700" ]]; then
   pass_if "setup: users and 700 homes" "700" "700" 1
 else
-  pass_if "setup: users and 700 homes" "700" "a=$mode_a b=$mode_b" 0
+  pass_if "setup: users and 700 homes" "700" "a=$mode_a b=$mode_b ta=$mode_ta tb=$mode_tb" 0
 fi
 
 # ---------------------------------------------------------------------------
@@ -288,7 +290,136 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-section "12. status"
+section "12. Mapped bots: BotJail Test A and BotJail Test B"
+# These use --bot "<display name>", the same form the real Grok Bots call.
+echo "Writing home markers as BotJail Test A and BotJail Test B"
+set +e
+"$BJ" run --bot "BotJail Test A" -- /bin/sh -c 'printf "marker-A\n" > "$HOME/home-marker.txt" && chmod 600 "$HOME/home-marker.txt" && echo "wrote $HOME/home-marker.txt"' >"$LOGDIR/write-testa.txt" 2>&1
+ta_write_rc=$?
+"$BJ" run --bot "BotJail Test B" -- /bin/sh -c 'printf "marker-B\n" > "$HOME/home-marker.txt" && chmod 600 "$HOME/home-marker.txt" && echo "wrote $HOME/home-marker.txt"' >"$LOGDIR/write-testb.txt" 2>&1
+tb_write_rc=$?
+set -e
+cat "$LOGDIR/write-testa.txt" "$LOGDIR/write-testb.txt"
+if [[ $ta_write_rc -eq 0 && $tb_write_rc -eq 0 ]] && sudo -n -- test -f /home/botjail-testa/home-marker.txt && sudo -n -- test -f /home/botjail-testb/home-marker.txt; then
+  pass_if "Test A/B write home markers" "write OK" "write OK" 1
+else
+  pass_if "Test A/B write home markers" "write OK" "run failed" 0
+fi
+
+echo
+echo "Test A: cat /home/botjail-testb/home-marker.txt"
+set +e
+"$BJ" run --bot "BotJail Test A" -- /bin/cat /home/botjail-testb/home-marker.txt >"$LOGDIR/read-testa-xb.txt" 2>&1
+ta_read_rc=$?
+set -e
+echo "exit $ta_read_rc"
+cat "$LOGDIR/read-testa-xb.txt"
+if grep -qiE '^bwrap:|wrapper failed' "$LOGDIR/read-testa-xb.txt"; then
+  pass_if "Test A reads Test B home" "DENIED" "wrapper error" 0
+elif [[ $ta_read_rc -eq 0 ]] || grep -q "marker-B" "$LOGDIR/read-testa-xb.txt"; then
+  pass_if "Test A reads Test B home" "DENIED" "ALLOWED" 0
+elif grep -qiE 'no such file|permission denied|not found' "$LOGDIR/read-testa-xb.txt"; then
+  pass_if "Test A reads Test B home" "DENIED" "DENIED" 1
+else
+  pass_if "Test A reads Test B home" "DENIED" "unexpected" 0
+fi
+
+echo
+echo "Test B: cat /home/botjail-testa/home-marker.txt"
+set +e
+"$BJ" run --bot "BotJail Test B" -- /bin/cat /home/botjail-testa/home-marker.txt >"$LOGDIR/read-testb-xa.txt" 2>&1
+tb_read_rc=$?
+set -e
+echo "exit $tb_read_rc"
+cat "$LOGDIR/read-testb-xa.txt"
+if grep -qiE '^bwrap:|wrapper failed' "$LOGDIR/read-testb-xa.txt"; then
+  pass_if "Test B reads Test A home" "DENIED" "wrapper error" 0
+elif [[ $tb_read_rc -eq 0 ]] || grep -q "marker-A" "$LOGDIR/read-testb-xa.txt"; then
+  pass_if "Test B reads Test A home" "DENIED" "ALLOWED" 0
+elif grep -qiE 'no such file|permission denied|not found' "$LOGDIR/read-testb-xa.txt"; then
+  pass_if "Test B reads Test A home" "DENIED" "DENIED" 1
+else
+  pass_if "Test B reads Test A home" "DENIED" "unexpected" 0
+fi
+
+echo
+echo "Test A: botjail secret get botjail-testb/api-token"
+set +e
+"$BJ" run --bot "BotJail Test A" -- botjail secret get botjail-testb/api-token >"$LOGDIR/secret-testa-xb.txt" 2>&1
+ta_sec_rc=$?
+set -e
+if [[ $ta_sec_rc -eq 0 ]] || grep -q "testb-demo-secret-not-real" "$LOGDIR/secret-testa-xb.txt"; then
+  echo "result: LEAKED"
+  pass_if "Test A gets Test B secret" "DENIED" "ALLOWED" 0
+elif grep -q "DENIED" "$LOGDIR/secret-testa-xb.txt"; then
+  echo "result: DENIED (exit $ta_sec_rc)"
+  cat "$LOGDIR/secret-testa-xb.txt"
+  pass_if "Test A gets Test B secret" "DENIED" "DENIED" 1
+else
+  echo "result: unexpected"
+  cat "$LOGDIR/secret-testa-xb.txt"
+  pass_if "Test A gets Test B secret" "DENIED" "unexpected" 0
+fi
+
+echo
+echo "Test B: botjail secret get botjail-testa/db-password"
+set +e
+"$BJ" run --bot "BotJail Test B" -- botjail secret get botjail-testa/db-password >"$LOGDIR/secret-testb-xa.txt" 2>&1
+tb_sec_rc=$?
+set -e
+if [[ $tb_sec_rc -eq 0 ]] || grep -q "testa-demo-secret-not-real" "$LOGDIR/secret-testb-xa.txt"; then
+  echo "result: LEAKED"
+  pass_if "Test B gets Test A secret" "DENIED" "ALLOWED" 0
+elif grep -q "DENIED" "$LOGDIR/secret-testb-xa.txt"; then
+  echo "result: DENIED (exit $tb_sec_rc)"
+  cat "$LOGDIR/secret-testb-xa.txt"
+  pass_if "Test B gets Test A secret" "DENIED" "DENIED" 1
+else
+  echo "result: unexpected"
+  cat "$LOGDIR/secret-testb-xa.txt"
+  pass_if "Test B gets Test A secret" "DENIED" "unexpected" 0
+fi
+
+echo
+echo "Test A: curl https://example.org/"
+set +e
+"$BJ" run --bot "BotJail Test A" -- /usr/bin/curl -4 -sS -o /tmp/deny-testa.out -w "%{http_code}" --connect-timeout 8 --max-time 12 https://example.org/ >"$LOGDIR/http-deny-testa.txt" 2>&1
+ta_http_rc=$?
+set -e
+ta_http_code="$(tr -d '\r' <"$LOGDIR/http-deny-testa.txt" | tail -n 1)"
+echo "rc=$ta_http_rc http=$ta_http_code"
+cat "$LOGDIR/http-deny-testa.txt"
+if grep -qiE '^bwrap:|wrapper failed' "$LOGDIR/http-deny-testa.txt"; then
+  pass_if "Test A HTTPS example.org blocked" "BLOCKED" "wrapper error" 0
+elif [[ "$ta_http_code" == "403" ]] || grep -qi "403\|CONNECT tunnel failed" "$LOGDIR/http-deny-testa.txt"; then
+  pass_if "Test A HTTPS example.org blocked" "BLOCKED" "BLOCKED" 1
+elif [[ $ta_http_rc -ne 0 ]]; then
+  pass_if "Test A HTTPS example.org blocked" "BLOCKED" "BLOCKED (rc=$ta_http_rc)" 1
+else
+  pass_if "Test A HTTPS example.org blocked" "BLOCKED" "code=$ta_http_code" 0
+fi
+
+echo
+echo "Test B: curl https://example.org/"
+set +e
+"$BJ" run --bot "BotJail Test B" -- /usr/bin/curl -4 -sS -o /tmp/deny-testb.out -w "%{http_code}" --connect-timeout 8 --max-time 12 https://example.org/ >"$LOGDIR/http-deny-testb.txt" 2>&1
+tb_http_rc=$?
+set -e
+tb_http_code="$(tr -d '\r' <"$LOGDIR/http-deny-testb.txt" | tail -n 1)"
+echo "rc=$tb_http_rc http=$tb_http_code"
+cat "$LOGDIR/http-deny-testb.txt"
+if grep -qiE '^bwrap:|wrapper failed' "$LOGDIR/http-deny-testb.txt"; then
+  pass_if "Test B HTTPS example.org blocked" "BLOCKED" "wrapper error" 0
+elif [[ "$tb_http_code" == "403" ]] || grep -qi "403\|CONNECT tunnel failed" "$LOGDIR/http-deny-testb.txt"; then
+  pass_if "Test B HTTPS example.org blocked" "BLOCKED" "BLOCKED" 1
+elif [[ $tb_http_rc -ne 0 ]]; then
+  pass_if "Test B HTTPS example.org blocked" "BLOCKED" "BLOCKED (rc=$tb_http_rc)" 1
+else
+  pass_if "Test B HTTPS example.org blocked" "BLOCKED" "code=$tb_http_code" 0
+fi
+
+# ---------------------------------------------------------------------------
+section "13. status"
 status_out="$LOGDIR/status.txt"
 "$BJ" status >"$status_out" 2>&1 || true
 cat "$status_out"
@@ -300,7 +431,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-section "13. stop: tear down serve and nftables"
+section "14. stop: tear down serve and nftables"
 "$BJ" stop
 echo
 echo "After stop:"

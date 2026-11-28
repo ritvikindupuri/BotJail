@@ -62,6 +62,8 @@ IN_MASK = (
 DEMO_SECRETS = {
     "bot-a/db-password": "alpha-demo-secret-not-real",
     "bot-b/api-token": "bravo-demo-secret-not-real",
+    "botjail-testa/db-password": "testa-demo-secret-not-real",
+    "botjail-testb/api-token": "testb-demo-secret-not-real",
 }
 
 WRAP_ERR = 125  # wrapper itself failed, not the jailed command
@@ -78,11 +80,40 @@ def load_policy() -> dict:
         return json.load(f)
 
 
-def bot_cfg(policy: dict, name: str) -> dict:
+def resolve_bot(policy: dict, token: str) -> str:
+    """Map a bot key, display name, Linux user, or Grok Bot id to the policy key."""
+    token = (token or "").strip()
     bots = policy.get("bots") or {}
-    if name not in bots:
-        sys.exit(f"unknown bot: {name!r} (known: {', '.join(sorted(bots))})")
-    return bots[name]
+    if token in bots:
+        return token
+    lowered = token.lower()
+    for name, cfg in bots.items():
+        aliases = [
+            name,
+            cfg.get("user"),
+            cfg.get("id"),
+            cfg.get("name"),
+            cfg.get("display_name"),
+        ]
+        for alias in aliases:
+            if not alias:
+                continue
+            if alias == token or str(alias).lower() == lowered:
+                return name
+    known = []
+    for name, cfg in bots.items():
+        parts = [name]
+        if cfg.get("name"):
+            parts.append(str(cfg["name"]))
+        if cfg.get("id"):
+            parts.append(str(cfg["id"]))
+        known.append("=".join(parts))
+    sys.exit(f"unknown bot: {token!r} (known: {', '.join(known)})")
+
+
+def bot_cfg(policy: dict, name: str) -> dict:
+    key = resolve_bot(policy, name)
+    return policy["bots"][key]
 
 
 def uid_to_bot(policy: dict) -> dict[int, str]:
@@ -165,10 +196,30 @@ def cmd_setup(_args: argparse.Namespace) -> int:
         sudo("chown", "-R", f"{user}:{group}", home)
         sudo("chmod", "700", home)
 
-    if not SECRETS_PATH.exists():
+    if SECRETS_PATH.exists():
+        try:
+            existing = json.loads(SECRETS_PATH.read_text())
+        except PermissionError:
+            raw = sudo("cat", str(SECRETS_PATH), check=True, stdout=subprocess.PIPE, text=True)
+            existing = json.loads(raw.stdout or "{}")
+        if not isinstance(existing, dict):
+            existing = {}
+        merged = dict(existing)
+        added = False
+        for key, value in DEMO_SECRETS.items():
+            if key not in merged:
+                merged[key] = value
+                added = True
+        if added:
+            tmp = VAR / "secrets.json.tmp"
+            tmp.write_text(json.dumps(merged, indent=2) + "\n")
+            sudo("cp", str(tmp), str(SECRETS_PATH))
+            tmp.unlink(missing_ok=True)
+    else:
         SECRETS_PATH.write_text(json.dumps(DEMO_SECRETS, indent=2) + "\n")
     sudo("chown", "root:root", str(SECRETS_PATH))
     sudo("chmod", "600", str(SECRETS_PATH))
+
     audit("setup", "initialized", bots=",".join(policy["bots"]))
     print(f"setup complete. policy={POLICY_PATH} secrets={SECRETS_PATH}")
     return 0
@@ -713,17 +764,21 @@ def cmd_status(_args: argparse.Namespace) -> int:
         user = cfg["user"]
         home = Path(cfg["home"])
         mode = oct(home.stat().st_mode & 0o777) if home.exists() else "missing"
-        print(f"  {name}: user={user} uid={cfg['uid']} home={home} mode={mode} proxy={cfg['proxy_port']}")
+        label = name
+        if cfg.get("name"):
+            label = f"{name} ({cfg['name']})"
+        ident = f" id={cfg['id']}" if cfg.get("id") else ""
+        print(f"  {label}: user={user} uid={cfg['uid']} home={home} mode={mode} proxy={cfg['proxy_port']}{ident}")
     return 0 if running else 1
 
 
 def cmd_run(args: argparse.Namespace) -> int:
     policy = load_policy()
-    bot = args.bot
-    cfg = bot_cfg(policy, bot)
+    bot = resolve_bot(policy, args.bot)
+    cfg = policy["bots"][bot]
     cmd = list(args.cmd)
     if not cmd:
-        print("usage: botjail run <bot> -- <cmd> [args...]", file=sys.stderr)
+        print('usage: botjail run --bot "<name-or-id>" -- <cmd> [args...]', file=sys.stderr)
         return WRAP_ERR
     if not BROKER_SOCK.exists():
         print("botjail serve is not running (broker socket missing)", file=sys.stderr)
@@ -816,7 +871,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_status)
 
     s = sub.add_parser("run", help="run a command as a bot inside the sandbox")
-    s.add_argument("bot")
+    s.add_argument("-b", "--bot", dest="bot_flag", help="bot key, display name, or id")
+    s.add_argument("bot_pos", nargs="?", help="bot key, display name, or id")
     s.add_argument("cmd", nargs=argparse.REMAINDER)
     s.set_defaults(func=cmd_run)
 
@@ -828,11 +884,37 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def parse_run_argv(args: list[str]) -> tuple[str | None, list[str]]:
+    """Parse `run [--bot] <name-or-id> -- <cmd>` or the older `run <key> -- <cmd>`."""
+    bot = None
+    cmd: list[str] = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("-b", "--bot"):
+            if i + 1 >= len(args):
+                break
+            bot = args[i + 1]
+            i += 2
+            continue
+        if a == "--":
+            cmd = args[i + 1:]
+            break
+        if bot is None and not a.startswith("-"):
+            bot = a
+            i += 1
+            continue
+        # No explicit --; treat the rest as the command (legacy).
+        cmd = args[i:]
+        break
+    return bot, cmd
+
+
 def main() -> int:
     argv = sys.argv[1:]
-    # Allow: botjail run bot-a -- cmd  (drop the --)
-    if len(argv) >= 3 and argv[0] == "run" and argv[2] == "--":
-        argv = argv[:2] + argv[3:]
+    if argv and argv[0] == "run":
+        bot, cmd = parse_run_argv(argv[1:])
+        return int(cmd_run(argparse.Namespace(bot=bot, cmd=cmd)) or 0)
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.command == "secret" and args.secret_cmd == "get":
