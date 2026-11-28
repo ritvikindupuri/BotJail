@@ -24,6 +24,8 @@ Each demo bot gets a real Linux user and a home directory mode `700`. `botjail r
 
 On this host, `./demo.sh` passed **21/21** tests, including mapped BotJail Test A / Test B checks. The table, a live Grok Bot run, recordings, and log excerpts are in [RESULTS.md](RESULTS.md).
 
+**Quick start.** Begin at the [Setup Instructions](#setup-instructions), starting with step 1, Import the bots.
+
 ## Key Features
 
 - **Real Linux users**, not just folders. Permissions hold even if a process skips bubblewrap and tries `cat` as the other user.
@@ -67,81 +69,46 @@ The diagram is a single top-to-bottom path. Numbered peach badges on the figure 
 
 ## Setup Instructions
 
-Needs a Linux host with `sudo`, Python 3.11+, bubblewrap, curl, and nftables. This prototype was proven on Debian 13.
+You need a Linux host with `sudo`, Python 3.11+, bubblewrap, curl, and nftables. This prototype was proven on Debian 13.
 
-### Import the bots
+1. **Import the bots.** Click a link to add that bot to Grok Bot. Its first chat then walks you through the rest.
 
-If you use Grok Bot, start by importing the two public templates:
+   **[Import BotJail Test A](https://x.ai/bot/aioVxuHqON-ILvbRMVrBy)**
 
-- [BotJail Test A](https://x.ai/bot/aioVxuHqON-ILvbRMVrBy)
-- [BotJail Test B](https://x.ai/bot/pPD_Y9WMLYuc5alMrwypE)
+   **[Import BotJail Test B](https://x.ai/bot/pPD_Y9WMLYuc5alMrwypE)**
 
-They map to the jail users `botjail-testa` and `botjail-testb`. Each imported bot's first chat walks through clone, setup, map, and serve. BotJail itself still runs without Grok Bot; skip this step if you only want the Linux prototype.
-
-Install the runtime packages (Debian / Ubuntu):
-
-```bash
-sudo apt-get update
-sudo apt-get install -y python3 bubblewrap nftables curl sudo
-```
-
-Clone the repo, create the demo users, and start the control plane:
+2. **Clone the repo.** Download BotJail and open the project folder.
 
 ```bash
 git clone https://github.com/ritvikindupuri/BotJail.git
 cd BotJail
-
-./botjail.py setup          # once: demo users, 700 homes, placeholder secrets
-sudo ./botjail.py serve     # foreground: broker, proxy, monitor, nft rules
 ```
 
-`setup` is safe to re-run. If the demo users already exist it prints `already exists`, fixes home ownership and mode, and ensures `var/secrets.json` is root-owned mode `600`. Expected output on a fresh host:
-
-```text
-created group botjail (9180)
-created user botjail-a (9181) home=/home/botjail-a
-created user botjail-b (9182) home=/home/botjail-b
-setup complete. policy=.../BotJail/etc/policy.json secrets=.../BotJail/var/secrets.json
-```
-
-`serve` stays in the foreground. Expected first lines:
-
-```text
-botjail serve ready pid=<pid> broker=.../BotJail/var/run/broker.sock
-  proxy bot-a http://127.0.0.1:18791
-  proxy bot-b http://127.0.0.1:18792
-```
-
-Leave that terminal open. In another terminal, from the same repo directory, you can run commands as described in [Usage Guide](#usage-guide).
-
-To stop the control plane and remove the nftables table, but keep the demo users:
+3. **Run setup.** This creates the jail users, `700` homes, and placeholder secrets.
 
 ```bash
-./botjail.py stop
-# or, equivalently:
-./botjail.py teardown
+./botjail.py setup
 ```
 
-Expected output from `stop` is `stopped`. Expected output from `teardown` (without `--purge`):
-
-```text
-stopped
-stopped daemons and removed nft table. users kept (pass --purge to delete them).
-```
-
-To also delete the demo users and their homes:
+4. **Map each bot.** Confirm that BotJail Test A is the jail user `botjail-testa` and BotJail Test B is `botjail-testb`.
 
 ```bash
-./botjail.py teardown --purge
+./botjail.py status
 ```
 
-The UIDs and homes are defined in `etc/policy.json`. If 9181 or 9182 is already in use on your host, change those values in the policy before running `setup`.
-
-An end-to-end proof that starts serve, runs every isolation test, then stops serve and removes the nftables table:
+5. **Start serve.** Leave this running in its terminal; it starts the broker, proxies, and nftables rules.
 
 ```bash
-./demo.sh
+sudo ./botjail.py serve
 ```
+
+6. **Verify.** In a second terminal, from the same repo folder, run this check. It should print `DENIED`.
+
+```bash
+sudo ./botjail.py run --bot "BotJail Test A" -- botjail secret get botjail-testb/api-token
+```
+
+To run BotJail without Grok Bot, skip step 1 and follow steps 2–6 yourself. More detail, expected output, and how to stop or tear down are in the [Usage Guide](#usage-guide).
 
 ## Mapping real bots
 
@@ -204,11 +171,37 @@ All commands below are run from the repo root, with `serve` already running in a
 
 ### `botjail setup`
 
-Creates the group, users, `700` homes, and placeholder secrets. See [Setup Instructions](#setup-instructions). No `serve` process is required.
+Creates the group, users, `700` homes, and placeholder secrets. No `serve` process is required. On Debian or Ubuntu, install the runtime packages first if they are missing:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y python3 bubblewrap nftables curl sudo
+```
+
+`setup` is safe to re-run. If the users already exist it prints `already exists`, fixes home ownership and mode, and ensures `var/secrets.json` is root-owned mode `600`. Expected output on a fresh host:
+
+```text
+created group botjail (9180)
+created user botjail-a (9181) home=/home/botjail-a
+created user botjail-b (9182) home=/home/botjail-b
+created user botjail-testa (9183) home=/home/botjail-testa
+created user botjail-testb (9184) home=/home/botjail-testb
+setup complete. policy=.../BotJail/etc/policy.json secrets=.../BotJail/var/secrets.json
+```
+
+The UIDs and homes are defined in `etc/policy.json`. If a listed UID is already in use on your host, change those values in the policy before running `setup`.
 
 ### `botjail serve`
 
-Starts the broker, both proxies, the inotify monitor, and the nftables table in the foreground. Must be run as root (`sudo ./botjail.py serve`). If a previous serve is still running it exits with `already running as pid <pid>; run: botjail stop`.
+Starts the broker, the per-bot proxies, the inotify monitor, and the nftables table in the foreground. Must be run as root (`sudo ./botjail.py serve`). Leave that terminal open. If a previous serve is still running it exits with `already running as pid <pid>; run: botjail stop`. Expected first lines:
+
+```text
+botjail serve ready pid=<pid> broker=.../BotJail/var/run/broker.sock
+  proxy bot-a http://127.0.0.1:18791
+  proxy bot-b http://127.0.0.1:18792
+  proxy botjail-testa http://127.0.0.1:18793
+  proxy botjail-testb http://127.0.0.1:18794
+```
 
 ### `botjail status`
 
@@ -344,11 +337,30 @@ A successful own-secret fetch is logged as `broker ALLOWED`. A cross-bot fetch i
 
 ### `botjail stop` and `botjail teardown`
 
-`stop` ends serve and deletes the nftables table. `teardown` calls `stop` and, with `--purge`, also removes the demo users and homes. See [Setup Instructions](#setup-instructions).
+`stop` ends serve and deletes the nftables table. `teardown` calls `stop` and, with `--purge`, also removes the demo users and homes.
+
+```bash
+./botjail.py stop
+# or, equivalently:
+./botjail.py teardown
+```
+
+Expected output from `stop` is `stopped`. Expected output from `teardown` (without `--purge`):
+
+```text
+stopped
+stopped daemons and removed nft table. users kept (pass --purge to delete them).
+```
+
+To also delete the demo users and their homes:
+
+```bash
+./botjail.py teardown --purge
+```
 
 ### `./demo.sh`
 
-Runs setup, starts serve, exercises every check above (including status and stop), and prints a result table. A passing run ends with `14 passed, 0 failed. OVERALL: PASS.` See [RESULTS.md](RESULTS.md) for the recorded table, a gif, and an mp4 of that run.
+Runs setup, starts serve, exercises every check above (including the mapped BotJail Test A / Test B checks, status, and stop), and prints a result table. A passing run ends with `21 passed, 0 failed. OVERALL: PASS.` See [RESULTS.md](RESULTS.md) for the recorded table, a gif, and an mp4 of that run.
 
 ## License
 
