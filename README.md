@@ -18,6 +18,8 @@ If several agents share one computer, a compromised or confused bot can read ano
 
 **Quick start.** Begin at the [Setup Instructions](#setup-instructions), starting with step 1, Import the bots.
 
+**Documentation.** The full technical write-up (design, components, request flow, results, and limits) is in [docs/BotJail_Technical_Documentation.pdf](docs/BotJail_Technical_Documentation.pdf).
+
 ## Key Features
 
 - **Real Linux users**, not just folders. Permissions hold even if a process skips bubblewrap.
