@@ -12,7 +12,7 @@
 
 ## Overview
 
-If several agents share one computer, a compromised or confused bot can read another bot's files, steal its secrets, or call a host it should not. BotJail is a prototype isolation layer that gives each bot its own Linux user and sandbox, so a command launched through `botjail run` cannot reach another bot's files, secrets, or blocked hosts. On this host, `./demo.sh` passed **21/21** tests, including a live run of BotJail Test A and BotJail Test B; the table, recordings, and log excerpts are in [RESULTS.md](RESULTS.md).
+If several agents share one computer, a compromised or confused bot can read another bot's files, steal its secrets, or call a host it should not. BotJail is a prototype isolation layer that gives each bot its own Linux user and sandbox, so a command launched through `botjail run` cannot reach another bot's files, secrets, or blocked hosts. It was tested live with two real bots, BotJail Test A and BotJail Test B; see [RESULTS.md](RESULTS.md).
 
 **The honest limit.** BotJail only protects work that goes through `botjail run`. It does not stop root, a kernel exploit, or a bot still allowed to run unsandboxed, and it does not isolate browser profiles or login stores.
 
@@ -320,7 +320,7 @@ tail -n 20 var/logs/audit.log
 sudo tail -n 20 var/logs/proxy.log
 ```
 
-A successful own-secret fetch is logged as `broker ALLOWED`. A cross-bot fetch is `broker DENIED`. Proxy lines look like `proxy ALLOWED bot=bot-a dest=example.com:443` and `proxy DENIED bot=bot-a dest=example.org:443`. Writing `$HOME/secret.txt` produces inotify `OPEN` / `MODIFY` / `CLOSE_WRITE` lines for that path. Full excerpts from a live 21/21 run are in [RESULTS.md](RESULTS.md).
+A successful own-secret fetch is logged as `broker ALLOWED`. A cross-bot fetch is `broker DENIED`. Proxy lines look like `proxy ALLOWED bot=bot-a dest=example.com:443` and `proxy DENIED bot=bot-a dest=example.org:443`. Writing `$HOME/secret.txt` produces inotify `OPEN` / `MODIFY` / `CLOSE_WRITE` lines for that path. Full excerpts from a live run are in [RESULTS.md](RESULTS.md).
 
 </details>
 
