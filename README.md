@@ -73,10 +73,10 @@ Needs a Linux host with `sudo`, Python 3.11+, bubblewrap, curl, and nftables. Th
 
 If you use Grok Bot, start by importing the two public templates:
 
-- [BotJail Test A](https://x.ai/bot/aioVxuHqON-ILvbRMVrBy)
-- [BotJail Test B](https://x.ai/bot/pPD_Y9WMLYuc5alMrwypE)
+- [BotJail Bot](https://x.ai/bot/aioVxuHqON-ILvbRMVrBy)
+- [BotJail Test Bot](https://x.ai/bot/pPD_Y9WMLYuc5alMrwypE)
 
-Each imported bot's first chat walks through clone, setup, map, and serve. BotJail itself still runs without Grok Bot; skip this step if you only want the Linux prototype.
+They map to the jail users `botjail-testa` and `botjail-testb`. Each imported bot's first chat walks through clone, setup, map, and serve. BotJail itself still runs without Grok Bot; skip this step if you only want the Linux prototype.
 
 Install the runtime packages (Debian / Ubuntu):
 
